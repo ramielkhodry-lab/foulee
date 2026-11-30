@@ -13,6 +13,7 @@ import {
 } from '@simplewebauthn/server';
 import { isoBase64URL } from '@simplewebauthn/server/helpers';
 import { conseilsIA, IaError } from './ia.js';
+import { coachIA } from './coach.js';
 import { bodyText, parseSamples, importMessage, MAX_BODY, KEEP_DAYS } from './cardio.js';
 import { footRoute, ParcoursError } from './parcours.js';
 
@@ -294,6 +295,12 @@ const routes = {
   'POST /me/conseils': async (req, env) => {
     const u = await currentUser(req, env);
     return conseilsIA(env, u.id, await readJson(req));
+  },
+
+  // Chat avec le coach : réponse + actions proposées, validées et appliquées par l'app.
+  'POST /me/coach': async (req, env) => {
+    const u = await currentUser(req, env);
+    return coachIA(env, u.id, await readJson(req));
   },
 
   'GET /me/invites': async (req, env) => {

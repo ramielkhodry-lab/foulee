@@ -785,3 +785,34 @@ body.flash-muscu { animation: flash-muscu 1.5s ease-out; }
 .cl-step output { text-align: center; font-family: 'Barlow Condensed', sans-serif; }
 .cl-step output b { font-size: 30px; }
 .cl-step output small { margin-left: 4px; color: var(--muted, #9a9a9a); }
+
+/* Coach */
+.coach-entry { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; margin: 0 0 18px; padding: 16px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--muscu); color: inherit; }
+.coach-entry > span { flex: 1; }
+.coach-entry b { display: block; font-family: var(--display); font-style: italic; font-weight: 800; font-size: 22px; text-transform: uppercase; line-height: 1; margin-bottom: 6px; color: var(--muscu); }
+.coach-entry span span { font-size: 14px; font-weight: 500; opacity: 0.85; }
+.coach-entry i { font-style: normal; font-size: 26px; font-weight: 800; color: var(--muscu); }
+.coach-note { color: var(--muscu); }
+.coach-note .day-link { display: inline; padding: 0; margin: 0; }
+.coach-inj { border: 1px solid rgba(255, 90, 78, 0.5); background: rgba(255, 90, 78, 0.1); border-radius: 16px; padding: 12px 14px; margin: 0 0 14px; }
+.coach-inj > b { display: block; margin-bottom: 8px; }
+.chip-inj { display: inline-flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); font-weight: 600; margin: 0 6px 6px 0; }
+.chip-inj button { white-space: nowrap; flex: none; width: auto; min-height: 32px; padding: 4px 10px; border-radius: 999px; font-size: 13px; border: 1px solid rgba(255, 255, 255, 0.25); background: transparent; color: inherit; }
+.chat { display: flex; flex-direction: column; gap: 10px; margin: 8px 0 14px; }
+.cmsg { max-width: 88%; border-radius: 18px; padding: 10px 14px; line-height: 1.4; }
+.cmsg p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cmsg.user { align-self: flex-end; background: var(--muscu); color: var(--on-accent); border-bottom-right-radius: 6px; }
+.cmsg.coach, .cmsg.note { align-self: flex-start; background: rgba(255, 255, 255, 0.07); border-bottom-left-radius: 6px; }
+.cmsg.note { font-style: italic; }
+.cmsg.wait p { opacity: 0.7; }
+.cmsg-err { margin-top: 8px !important; padding-top: 8px; border-top: 1px solid rgba(0, 0, 0, 0.25); font-weight: 600; font-size: 14px; }
+.cmsg.user .day-link { color: var(--on-accent); text-decoration: underline; padding: 0; margin: 4px 0 0; }
+.cchanges { margin-top: 10px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--muscu); background: rgba(255, 122, 26, 0.08); }
+.cchanges.undone { opacity: 0.55; border-style: dashed; }
+.cchanges-head { font-weight: 800; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muscu); margin: 0 0 4px !important; }
+.cchanges-head.ko { color: #FF8A80; margin-top: 8px !important; }
+.cchanges ul { margin: 0; padding-left: 18px; font-size: 14px; }
+.cchanges .small-btn { color: var(--muscu); padding-left: 0; margin-top: 6px; }
+.chat-in { position: sticky; bottom: calc(68px + env(safe-area-inset-bottom)); display: flex; gap: 8px; align-items: flex-end; padding: 10px 0; background: var(--bg, #000); }
+.chat-in textarea { flex: 1; min-width: 0; resize: none; font: inherit; font-size: 16px; padding: 10px 12px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.06); color: inherit; }
+.chat-in button { flex: none; width: auto; min-width: 0; min-height: 48px; font-size: 16px; padding-left: 18px; padding-right: 18px; }

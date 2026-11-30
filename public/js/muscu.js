@@ -74,7 +74,41 @@ export const EXERCICES = [
   E('crunch-m', 'Crunch à la machine', 'abdos', 'machine', 5),
   E('releves', 'Relevés de jambes allongé', 'abdos', 'corps'),
   E('gainage', 'Gainage (planche)', 'abdos', 'corps', 0, 's'),
+
+  // Ajoutés pour le coach (bas du corps et tronc sans les bras). En fin de liste : jamais
+  // l'exercice par défaut d'une séance, les programmes existants ne bougent pas.
+  E('pont-1j', 'Pont fessier sur une jambe', 'ischios et fessiers', 'corps'),
+  E('abduction-cote', 'Abduction de hanche allongé sur le côté (jambe du dessus monte)', 'ischios et fessiers', 'corps'),
+  E('pont-elastique', 'Pont fessier avec élastique au-dessus des genoux', 'ischios et fessiers', 'elastique'),
+  E('pas-chasses-elastique', 'Pas chassés avec élastique aux chevilles', 'ischios et fessiers', 'elastique'),
+  E('fentes-arriere', 'Fentes arrière au poids du corps', 'quadriceps', 'corps'),
+  E('step-up', 'Montée sur une marche (step-up)', 'quadriceps', 'corps', 0, 'reps', { besoin: 'une marche d\'escalier' }),
+  E('chaise', 'Chaise contre un mur', 'quadriceps', 'corps', 0, 's'),
+  E('mollets-1j', 'Mollets sur une jambe (sur une marche)', 'mollets', 'corps', 0, 'reps', { besoin: 'une marche d\'escalier' }),
+  E('dead-bug', 'Dead bug jambes seules (sur le dos, bras posés au sol)', 'abdos', 'corps'),
 ];
+
+// Zones du corps sollicitées par chaque exercice. Une blessure déclarée au coach
+// (settings.coach.blessures) retire des séances tout exercice qui sollicite sa zone,
+// quel que soit le côté : un exercice à deux bras sollicite les deux épaules.
+export const ZONES = { epaule: 'épaule', coude: 'coude', poignet: 'poignet', dos: 'bas du dos', hanche: 'hanche', genou: 'genou', cheville: 'cheville' };
+const EP = 'epaule'; const CO = 'coude'; const PO = 'poignet'; const DO = 'dos'; const HA = 'hanche'; const GE = 'genou'; const CH = 'cheville';
+const ZONES_EXO = {
+  'presse-pec': [EP, CO], 'dev-couche': [EP, CO, PO], 'dev-couche-h': [EP, CO, PO], 'ecarte-poulie': [EP], pompes: [EP, CO, PO], 'pompes-elastique': [EP, CO, PO], 'dev-sol-h': [EP, CO, PO],
+  'tirage-vertical': [EP, CO], 'rowing-assis': [EP, CO], 'rowing-h': [EP, CO], 'rowing-elastique': [EP, CO], 'ecarte-elastique': [EP], 'rowing-barre': [EP, CO, DO], superman: [DO, EP], ytw: [EP], tractions: [EP, CO, PO],
+  'dev-epaules-m': [EP, CO], 'dev-militaire-h': [EP, CO], elevations: [EP], 'face-pull': [EP], 'elevations-elastique': [EP], 'dev-epaules-elastique': [EP, CO], 'pompes-piquees': [EP, CO, PO],
+  'presse-cuisses': [GE, HA], 'leg-extension': [GE], squat: [GE, HA, DO, EP], goblet: [GE, HA], 'fentes-h': [GE, HA], 'squat-elastique': [GE, HA, EP], 'squat-corps': [GE, HA], fentes: [GE, HA],
+  'leg-curl': [GE], 'hip-thrust': [HA, DO], 'sdt-jt-h': [DO, HA], 'sdt-elastique': [DO, HA], 'pont-fessier': [HA],
+  'mollets-m': [CH], 'mollets-h': [CH], 'mollets-marche': [CH],
+  'curl-pupitre': [CO, PO], 'curl-h': [CO, PO], 'curl-marteau': [CO, PO], 'curl-elastique': [CO, PO], 'curl-poulie': [CO, PO], 'curl-serviette': [CO, PO],
+  'ext-poulie': [CO], 'dips-m': [EP, CO], 'ext-h': [EP, CO], 'ext-elastique': [EP, CO], 'dips-banc': [EP, CO, PO],
+  'crunch-m': [], releves: [DO, HA], gainage: [EP, CO],
+  'pont-1j': [HA], 'abduction-cote': [HA], 'pont-elastique': [HA], 'pas-chasses-elastique': [HA, GE], 'fentes-arriere': [GE, HA], 'step-up': [GE, HA], chaise: [GE], 'mollets-1j': [CH], 'dead-bug': [],
+};
+export const zonesOf = (ex) => ZONES_EXO[ex?.id] || [];
+// Zones à ménager d'après les blessures notées par le coach (champ optionnel).
+export const zonesBloquees = (coach) => [...new Set((coach?.blessures || []).map((b) => b?.zone).filter((z) => ZONES[z]))];
+export const sollicite = (ex, zones) => zonesOf(ex).some((z) => zones.includes(z));
 export const MUSCLES = [...new Set(EXERCICES.map((e) => e.muscle))];
 export const byId = (id) => EXERCICES.find((e) => e.id === id);
 // Sans charge en kg à noter : poids du corps et élastiques.
@@ -114,11 +148,15 @@ export const SEANCES = {
 };
 
 // Exercices du muscle faisables avec le matériel du lieu (+ matériel en plus), une barre de traction = salle.
-export const alternatives = (muscle, lieu = 'salle', extra = []) => {
+// coach (optionnel) : les exercices qui sollicitent une zone blessée sont exclus.
+export const alternatives = (muscle, lieu = 'salle', extra = [], coach = null) => {
   const l = LIEUX[lieu] ? lieu : 'salle';
   const dispo = [...LIEUX[l].materiel, ...plus(extra)];
-  return EXERCICES.filter((e) => e.muscle === muscle && dispo.includes(e.materiel) && (!e.salle || l === 'salle'));
+  const zones = zonesBloquees(coach);
+  return EXERCICES.filter((e) => e.muscle === muscle && dispo.includes(e.materiel) && (!e.salle || l === 'salle') && !sollicite(e, zones));
 };
+// Tous les exercices faisables avec ce matériel, sans zone blessée (catalogue du coach).
+export const faisables = (lieu = 'salle', extra = [], coach = null) => MUSCLES.flatMap((m) => alternatives(m, lieu, extra, coach));
 
 // Exercice d'une case de séance : le choix de la personne s'il existe (matériel en plus compris),
 // sinon le n-ième disponible avec le matériel du lieu seul (le programme par défaut ne bouge pas).
@@ -188,18 +226,51 @@ export function followingSeance(seance, joursParSemaine) {
   return cycle[(cycle.indexOf(seance) + 1) % cycle.length];
 }
 
+// Exercices ajoutés par le coach : cases numérotées à partir de 100 (les cases du programme
+// vont de 0 à 5), pour que le choix « même muscle » (settings.muscuChoix) marche aussi sur elles.
+export const AJOUT_SLOT = 100;
+
+// Exercices d'une séance une fois appliqués les changements du coach (settings.coach, optionnel) :
+// cases retirées, exercice sollicitant une zone blessée remplacé par un autre du même muscle
+// (ou retiré s'il n'y en a pas), exercices ajoutés en fin de séance.
+export function seanceExercises(seance, lieu = 'salle', choix = {}, extra = [], coach = null) {
+  const zones = zonesBloquees(coach);
+  const retires = new Set(Array.isArray(coach?.retires) ? coach.retires : []);
+  const out = [];
+  const ecartes = [];
+  SEANCES[seance].slots.forEach(([muscle], i) => {
+    if (retires.has(`${seance}:${i}`)) return;
+    let ex = slotExercise(seance, i, lieu, choix, extra);
+    if (ex && sollicite(ex, zones)) {
+      ecartes.push(ex);
+      ex = alternatives(muscle, lieu, extra, coach)[0] || null;
+    }
+    if (ex && !out.some((o) => o.ex.id === ex.id)) out.push({ slot: i, ex });
+  });
+  const ajouts = Array.isArray(coach?.ajouts?.[seance]) ? coach.ajouts[seance] : [];
+  ajouts.forEach((id, k) => {
+    const base = byId(id);
+    if (!base) return;
+    const slot = AJOUT_SLOT + k;
+    const ex = alternatives(base.muscle, lieu, extra, coach).find((e) => e.id === choix[`${seance}:${slot}`])
+      || (alternatives(base.muscle, lieu, extra, coach).some((e) => e.id === id) ? base : null);
+    if (ex && !out.some((o) => o.ex.id === ex.id)) out.push({ slot, ex });
+  });
+  return { list: out, ecartes };
+}
+
 // Détail d'une séance de musculation pour ce profil.
-export function muscuPlan(seance, history, q = {}, choix = {}, extra = []) {
+export function muscuPlan(seance, history, q = {}, choix = {}, extra = [], coach = null) {
   const goal = GOALS_MUSCU[q.objectifMuscu] || GOALS_MUSCU.muscle;
   const lieu = LIEUX[q.lieu] ? q.lieu : 'salle';
   const adapting = q.niveauMuscu !== 'regulier' && muscuSessions(history).length < ADAPTATION;
   const series = Math.max(2, goal.series - (adapting ? 1 : 0));
-  const exercices = SEANCES[seance].slots.map((_, i) => {
-    const ex = slotExercise(seance, i, lieu, choix, extra);
-    if (!ex) return null;
-    return { slot: i, ...ex, series, ...nextLoad(ex, history, goal) };
-  }).filter(Boolean);
+  const { list } = seanceExercises(seance, lieu, choix, extra, coach);
+  const exercices = list.map(({ slot, ex }) => ({ slot, ...ex, series, ...nextLoad(ex, history, goal) }));
+  const zones = zonesBloquees(coach);
+  const coachNote = zones.length ? ` Coach : ${zones.map((z) => ZONES[z]).join(', ')} à ménager, aucun exercice qui ${zones.length > 1 ? 'les' : 'la'} sollicite.` : '';
   return {
+    coachNote: coachNote.trim() || undefined,
     seance,
     title: SEANCES[seance].titre,
     exercices,
