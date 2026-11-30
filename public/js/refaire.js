@@ -3,7 +3,7 @@
 // Natation et autres activités : pas de séance guidée à relancer.
 
 import { levelSteps, runLevel, LEVELS } from './plan.js';
-import { byId, nextLoad } from './muscu.js';
+import { byId, nextLoad, sollicite } from './muscu.js';
 
 // Course : les étapes faites ce jour-là. Répétitions ajoutées en direct : seules les
 // répétitions finies sont gardées, suivies de la récupération.
@@ -29,12 +29,13 @@ export function replayRun(h) {
 }
 
 // Muscu : mêmes exercices, même nombre de séries ; charge et objectif recalculés comme
-// pour toute séance (double progression).
-export function replayMuscu(h, history, goal) {
+// pour toute séance (double progression). zones : zones blessées notées par le coach,
+// les exercices qui les sollicitent ne sont pas refaits.
+export function replayMuscu(h, history, goal, zones = []) {
   if (!h || h.sport !== 'muscu' || !h.exercices?.length) return null;
   const exercices = h.exercices.map((x, i) => {
     const ex = byId(x.id);
-    if (!ex) return null;
+    if (!ex || sollicite(ex, zones)) return null;
     return { slot: x.slot ?? i, ...ex, series: x.reps?.length || 3, ...nextLoad(ex, history, goal) };
   }).filter(Boolean);
   if (!exercices.length) return null;

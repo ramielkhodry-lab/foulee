@@ -7,11 +7,12 @@ import { createTrack, addPoint, addAltitude, markGap, summary, currentPace, enco
 import { drawTrace, drawParcours, liveParcoursMap } from './map.js';
 import { planLoop, reroute, decodePolyline, targetKm, kmLabel } from './parcours.js';
 import { stepTimes, summarize, summarizeMontre, montreStale, MONTRE_V, mergeDistance, recovery, recoveryAt, zoneLimits, zoneOf, zoneTimes, cardioLine, curveSvg, windowOf, swimWindow, dayRange, applySwim } from './cardio.js';
-import { iaInput, pendingIA, failedIA, failureMessage } from './ia.js';
+import { iaInput, pendingIA, failedIA, failureMessage, whenLabel } from './ia.js';
 import { tipsOf, tipsSource, hasIA } from './conseils.js';
-import { GOALS_MUSCU, LIEUX, MATERIEL_PLUS, NIVEAUX_MUSCU, MUSCLES, alternatives, byId, muscuPlan, nextSeance, nextLoad, sansCharge, tonnage } from './muscu.js';
+import { GOALS_MUSCU, LIEUX, MATERIEL_PLUS, NIVEAUX_MUSCU, MUSCLES, ZONES, alternatives, byId, muscuPlan, nextSeance, nextLoad, sansCharge, tonnage, zonesBloquees } from './muscu.js';
 import { createGuided, currentExercise, suggestedReps, setDone, skipExercise, restLeft, adjustRest, endRest, quickRest, finish, elapsedSec as guidedElapsed, setsDone, setsTotal, restTrack, startCountdown, countLeft, endCountdown, swapExercise, startHold, cancelHold, stopHold, holdLead, holdElapsed, holdOver, holdTrack, pause as pauseGuided, resume as resumeGuided } from './muscu-live.js';
 import { replayRun, replayMuscu, canReplay } from './refaire.js';
+import { coachContext, coachMessages, applyActions, snapshot, restore, lastUndoable, coachFailure, coachOf, KEEP_MESSAGES } from './coach.js';
 import { drawCard, canvasBlob, fileName } from './share.js';
 import { testSession, isTest } from './test-seance.js';
 import { courseLibreSession, courseLibreCfg, isCourseLibre, BORNES as CL_BORNES } from './course-libre.js';
@@ -82,7 +83,7 @@ const dose = (x) => `${x.series} × ${x.min}–${x.max}${x.unite === 's' ? ' s' 
 const exoAlt = (p, x) => {
   if (!p.seance || x.slot === undefined || String(p.date || '') < today()) return '';
   const d = load();
-  const alts = alternatives(x.muscle, d.profile.questionnaire?.lieu || 'salle', d.settings.materiel);
+  const alts = alternatives(x.muscle, d.profile.questionnaire?.lieu || 'salle', d.settings.materiel, d.settings.coach);
   if (alts.length < 2) return '';
   return `<label class="mprep-alt exo-alt"><span>Pas le matériel ? Autre exercice, même muscle&nbsp;:</span><select data-pvswap="${p.seance}:${x.slot}" aria-label="Autre exercice pour ${esc(x.muscle)}">${alts.map((e) => `<option value="${e.id}" ${e.id === x.id ? 'selected' : ''}>${esc(e.nom)}${e.besoin ? ` (il faut ${esc(e.besoin)})` : ''}</option>`).join('')}</select></label>`;
 };
@@ -109,9 +110,74 @@ function palierAsk(a) {
 const whyTips = (p) => `
   <div class="why-tips ${p.sport}">
     <p>${esc(p.reason)}</p>
+    ${p.coachNote ? `<p class="coach-note">${esc(p.coachNote)} <button class="day-link" data-coach>Parler au coach ›</button></p>` : ''}
     ${p.sport === 'course' ? palierAsk(p.ask) : ''}
     ${p.tips?.length ? `<p class="tips-head">${p.tipsSource === 'ia' ? 'Conseils de l’IA sur ton dernier bilan' : 'Conseils de ton dernier bilan · règles'}</p><ul>${p.tips.slice(0, 3).map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
   </div>`;
+
+// --- Coach ------------------------------------------------------------------------
+let coachBusy = false;
+let coachDraft = '';
+
+// Accès au coach depuis Programme (seulement si la muscu fait partie du programme).
+function coachEntry(d) {
+  if (!practiced(d, 'muscu')) return '';
+  const n = coachOf(d.settings).blessures.length;
+  return `<button class="coach-entry" data-coach><span><b>Parler au coach</b><span>${n ? 'Blessure notée : tes séances de muscu en tiennent compte.' : 'Une douleur, un exercice à changer, une zone à renforcer : il adapte tes séances de muscu.'}</span></span><i>›</i></button>`;
+}
+
+// Ce que le code a vraiment appliqué (pas ce que l'IA a dit), refus compris, et Annuler.
+function changesBlock(m, i, undo) {
+  if (!m.lignes?.length && !m.refus?.length) return '';
+  return `<div class="cchanges${m.annule ? ' undone' : ''}">
+    ${m.lignes?.length ? `<p class="cchanges-head">${m.annule ? 'Annulé' : 'Changé dans ton programme'}</p><ul>${m.lignes.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
+    ${m.refus?.length ? `<p class="cchanges-head ko">Refusé par l'app</p><ul>${m.refus.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
+    ${i === undo ? '<button class="btn-ghost small-btn" data-coachundo>Annuler ces changements</button>' : ''}
+  </div>`;
+}
+
+// Une ligne sur la course, pour que le coach en parle juste (il n'y touche pas).
+function courseLine(d) {
+  const run = planFor(d, 14).find((p) => p.sport === 'course');
+  return run ? `palier ${run.level}/${run.max} (${LEVELS[run.level - 1].label})` : '';
+}
+
+// Applique des actions (venues du coach ou d'un bouton) et garde de quoi annuler.
+function applyCoach(d, actions) {
+  const res = applyActions(d.settings, d.profile.questionnaire || {}, actions);
+  const before = snapshot(d.settings);
+  if (res.changed) { d.settings.coach = res.coach; d.settings.muscuChoix = res.muscuChoix; }
+  return { lignes: res.changed ? res.lignes : [], refus: res.refus, ...(res.changed ? { annuler: before } : {}) };
+}
+
+const pushChat = (d, m) => { d.coachChat = [...(d.coachChat || []), { at: Date.now(), ...m }].slice(-KEEP_MESSAGES); };
+
+const scrollChat = () => requestAnimationFrame(() => { const c = document.getElementById('chat'); if (c) c.lastElementChild?.scrollIntoView({ block: 'end' }); });
+
+async function sendCoach(text) {
+  if (coachBusy || !text) return;
+  coachDraft = '';
+  const fail = (code, resetAt) => {
+    update((d) => { const last = d.coachChat?.at(-1); if (last?.role === 'user') last.erreur = coachFailure(code, resetAt ? whenLabel(resetAt) : null); });
+  };
+  if (!account.serverEnabled() || !account.session()) { fail('nonconnecte'); render(); scrollChat(); return; }
+  coachBusy = true;
+  render();
+  scrollChat();
+  const d0 = load();
+  try {
+    const res = await account.askCoach({ messages: coachMessages(d0.coachChat), contexte: coachContext(d0, courseLine(d0)) });
+    update((d) => {
+      const out = applyCoach(d, res.actions);
+      pushChat(d, { role: 'coach', text: res.reponse, ...out });
+    });
+  } catch (e) {
+    fail(e.code || (e.status === 401 ? 'nonconnecte' : 'indisponible'), e.resetAt);
+  } finally {
+    coachBusy = false;
+  }
+  if (current === 'coach') { render(); scrollChat(); }
+}
 
 // Séance du jour : le seul bloc mis en vedette de l'accueil et du programme.
 function todayHero(p) {
@@ -174,7 +240,7 @@ function planRow(p, showNow = false) {
       : `<p class="small">${esc(stepsSummary(p.steps))}</p>`;
   return `
     <details class="hist plan-row"><summary class="li">${icon(p.sport)}<div class="li-main">${main}</div><span class="li-side ${p.sport}">${side}</span></summary>
-      <div class="li-more">${more}<p class="muted small">${esc(p.reason)}</p>${moveLink(p)}</div></details>
+      <div class="li-more">${more}<p class="muted small">${esc(p.reason)}</p>${p.coachNote ? `<p class="small coach-note">${esc(p.coachNote)}</p>` : ''}${moveLink(p)}</div></details>
     ${showNow ? `<button class="btn-ghost small-btn" data-startplan="${esc(p.date)}">La faire maintenant ›</button>` : ''}`;
 }
 
@@ -681,7 +747,7 @@ function muscuLibrary(d) {
     <h3>Exercices par muscle</h3>
     <p class="muted small">${esc(LIEUX[lieu].label)}. Pour changer un exercice du programme, ouvre le détail de la séance et choisis-en un autre du même muscle.</p>
     <div class="lib">${MUSCLES.map((m) => {
-      const list = alternatives(m, lieu, d.settings.materiel);
+      const list = alternatives(m, lieu, d.settings.materiel, d.settings.coach);
       if (!list.length) return '';
       return `<details><summary>${esc(m[0].toUpperCase() + m.slice(1))} <span class="muted small" style="margin-left:auto;margin-right:8px">${list.length}</span></summary><ul>${list.map((e) => `<li>${esc(e.nom)}<span>${esc(info(e))}</span></li>`).join('')}</ul></details>`;
     }).join('')}</div>`;
@@ -776,7 +842,7 @@ function sessionCard(p) {
         <h2 class="day-title">Muscu</h2>
         <p class="day-sub">${esc(p.title)}</p>
         <ul class="day-facts">
-          ${fact('effort', `${p.exercices.length} exercices · ${p.exercices[0].series} séries chacun`)}
+          ${fact('effort', `${p.exercices.length} exercices${p.exercices.length ? ` · ${p.exercices[0].series} séries chacun` : ''}`)}
           ${fact('niveau', esc(muscles.slice(0, 4).join(', ') + (muscles.length > 4 ? '…' : '')))}
           ${fact('temps', `${p.repos} s de repos entre les séries`)}
         </ul>
@@ -2043,6 +2109,30 @@ function palierPicker(d, run) {
 }
 
 const screens = {
+  coach() {
+    const d = load();
+    const chat = d.coachChat || [];
+    const undo = lastUndoable(chat);
+    const blessures = coachOf(d.settings).blessures;
+    const bubble = (m, i) => {
+      if (m.role === 'user') return `<div class="cmsg user"><p>${esc(m.text)}</p>${m.erreur ? `<p class="cmsg-err">${esc(m.erreur)}</p>${i === chat.length - 1 ? '<button class="day-link" data-coachretry>Renvoyer</button>' : ''}` : ''}</div>`;
+      if (m.role === 'note') return `<div class="cmsg note"><p>${esc(m.text)}</p>${changesBlock(m, i, undo)}</div>`;
+      return `<div class="cmsg coach"><p>${esc(m.text)}</p>${changesBlock(m, i, undo)}</div>`;
+    };
+    return `
+      <button class="day-link" data-tab="programme" style="margin:0 0 8px;padding:0">‹ Programme</button>
+      <h1>Coach</h1>
+      <p class="muted small" style="margin-top:-6px">Il peut changer tes séances de musculation : retirer, remplacer ou ajouter un exercice, noter une blessure. Chaque changement s'affiche et peut être annulé. La course suit toujours ses règles.</p>
+      ${blessures.length ? `<div class="coach-inj"><b>Blessure${blessures.length > 1 ? 's' : ''} notée${blessures.length > 1 ? 's' : ''}</b>${blessures.map((b) => `<span class="chip-inj">${esc(ZONES[b.zone])}${b.cote && b.cote !== 'les deux' ? ` ${esc(b.cote)}` : ''}${b.note ? ` · ${esc(b.note)}` : ''}<button data-coachheal="${esc(b.zone)}" aria-label="C'est guéri">C'est guéri</button></span>`).join('')}<p class="muted small" style="margin:6px 0 0">Aucun exercice qui sollicite ${blessures.length > 1 ? 'ces zones' : 'cette zone'} dans tes séances, tant que tu ne dis pas que c'est guéri.</p></div>` : ''}
+      <div class="chat" id="chat">
+        ${chat.length ? chat.map(bubble).join('') : `<div class="cmsg coach"><p>Dis-moi ce qui se passe : une douleur, un exercice qui ne te va pas, ce que tu veux renforcer. Exemple : « J'ai une tendinite à l'épaule gauche, adapte mes séances et renforce le bas du corps pour la course. »</p></div>`}
+        ${coachBusy ? '<div class="cmsg coach wait"><p>Le coach réfléchit…</p></div>' : ''}
+      </div>
+      <form class="chat-in" data-coachform>
+        <textarea id="coachtext" rows="2" maxlength="1000" placeholder="Écris au coach…" ${coachBusy ? 'disabled' : ''}>${esc(coachDraft)}</textarea>
+        <button class="btn-primary" type="submit" ${coachBusy ? 'disabled' : ''}>Envoyer</button>
+      </form>`;
+  },
   accueil() {
     const d = load();
     const last = [...d.history].sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
@@ -2082,6 +2172,7 @@ const screens = {
     return `
       <h1>Programme</h1>
       ${d.profile.questionnaire ? '' : questionnaireBanner()}
+      ${coachEntry(d)}
       ${run ? `<section class="level">
         <p class="eyebrow" style="margin:0">Ton palier de course</p>
         <p class="level-num">${run.level}<small>/${run.max}</small></p>
@@ -2332,7 +2423,7 @@ const screens = {
       ${besoins.length ? `<div class="notice small"><strong>Il te faut :</strong> ${esc(besoins.join(', '))}.</div>` : ''}
       <div class="mprep-mat"><span>Tu as aussi :</span>${Object.entries(MATERIEL_PLUS).filter(([m]) => !LIEUX[lieu].materiel.includes(m)).map(([m, l]) => `<button data-mmat="${m}" class="${(d.settings.materiel || []).includes(m) ? 'on' : ''}" aria-pressed="${(d.settings.materiel || []).includes(m)}">${(d.settings.materiel || []).includes(m) ? '✓ ' : ''}${esc(l)}</button>`).join('')}</div>
       <ul class="mprep-list">${p.exercices.map((x) => {
-        const alts = alternatives(x.muscle, lieu, d.settings.materiel);
+        const alts = alternatives(x.muscle, lieu, d.settings.materiel, d.settings.coach);
         return `<li class="mprep-ex">
           <b>${esc(x.nom)}</b>
           <span class="muted small">${esc(x.muscle)} · ${x.series} séries de ${x.min} à ${x.max}${x.unite === 's' ? ' s' : ' répétitions'}${x.besoin ? ` · il faut ${esc(x.besoin)}` : ''}</span>
@@ -2818,7 +2909,7 @@ function placeWeek() {
 }
 
 // Onglet allumé pour chaque écran.
-const TAB_OF = { testfin: 'demarrer', prepare: 'demarrer', mprep: 'demarrer', questionnaire: 'profil', edit: 'programme', live: 'demarrer', muscu: 'demarrer', bilan: 'progression', saisie: 'progression', suite: 'programme', compte: 'profil' };
+const TAB_OF = { coach: 'programme', testfin: 'demarrer', prepare: 'demarrer', mprep: 'demarrer', questionnaire: 'profil', edit: 'programme', live: 'demarrer', muscu: 'demarrer', bilan: 'progression', saisie: 'progression', suite: 'programme', compte: 'profil' };
 
 function render() {
   if (live) live.gpsHtml = null; // l'écran est redessiné : le message GPS aussi
@@ -2952,7 +3043,7 @@ function replaySession(id) {
   if (!h || live || guided) return;
   if (h.sport === 'muscu') {
     const goal = GOALS_MUSCU[d.profile.questionnaire?.objectifMuscu] || GOALS_MUSCU.muscle;
-    const p = replayMuscu(h, d.history, goal);
+    const p = replayMuscu(h, d.history, goal, zonesBloquees(d.settings.coach));
     if (!p) return;
     mReplay = { ...p, refaiteDate: h.date };
     openMuscuPrep();
@@ -3058,7 +3149,7 @@ function newManual(sport) {
     // Séance libre : la prochaine séance du cycle.
     const d = load();
     const q = d.profile.questionnaire || {};
-    const p = muscuPlan(nextSeance(d.history, (q.joursMuscu || []).length), d.history, q, d.settings.muscuChoix || {}, d.settings.materiel);
+    const p = muscuPlan(nextSeance(d.history, (q.joursMuscu || []).length), d.history, q, d.settings.muscuChoix || {}, d.settings.materiel, d.settings.coach);
     return { id: uid(), sport, source: 'manuelle', date: today(), elapsedSec: null, ...muscuLog(p), difficulte: null, fatigue: null, douleur: '', commentaire: '' };
   }
   return {
@@ -3118,7 +3209,7 @@ function muscuForm(b) {
   return `
     <p class="muted small">Note ce que tu as vraiment fait : une série vide = pas faite. La charge de la prochaine séance en dépend.</p>
     ${b.exercices.map((x, i) => {
-      const alts = alternatives(x.muscle, lieu, load().settings.materiel);
+      const alts = alternatives(x.muscle, lieu, load().settings.materiel, load().settings.coach);
       const body = sansCharge(x);
       return `
       <section class="exo-log">
@@ -3780,11 +3871,11 @@ function todayMuscuPlan(d) {
   if (mReplay) return mReplay;
   const q = d.profile.questionnaire || {};
   return planFor(d, 1).find((x) => x.sport === 'muscu' && x.date === today())
-    || muscuPlan(nextSeance(d.history, (q.joursMuscu || []).length), d.history, q, d.settings.muscuChoix || {}, d.settings.materiel);
+    || muscuPlan(nextSeance(d.history, (q.joursMuscu || []).length), d.history, q, d.settings.muscuChoix || {}, d.settings.materiel, d.settings.coach);
 }
 
 // Exercices du même muscle pour le matériel déclaré.
-const liveAlts = (x) => { const d = load(); return alternatives(x.muscle, d.profile.questionnaire?.lieu || 'salle', d.settings.materiel); };
+const liveAlts = (x) => { const d = load(); return alternatives(x.muscle, d.profile.questionnaire?.lieu || 'salle', d.settings.materiel, d.settings.coach); };
 
 // « Démarrer » : d'abord l'écran « Avant de commencer » (une séance en cours reprend directement).
 let mprepAudio = null;
@@ -4368,6 +4459,49 @@ document.addEventListener('visibilitychange', () => {
   retryIA();
   fetchCardio({ force: current === 'bilan' });
 });
+
+// Coach : ouvrir, envoyer, annuler le dernier changement, blessure guérie.
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button');
+  if (!t) return;
+  const ds = t.dataset;
+  if ('coach' in ds) { go('coach'); scrollChat(); return; }
+  if ('coachundo' in ds) {
+    update((d) => {
+      const i = lastUndoable(d.coachChat);
+      if (i < 0) return;
+      restore(d.settings, d.coachChat[i].annuler);
+      d.coachChat[i].annule = true;
+    });
+    render();
+    return;
+  }
+  if (ds.coachheal) {
+    update((d) => {
+      const out = applyCoach(d, [{ type: 'guerison', zone: ds.coachheal }]);
+      if (out.lignes.length) pushChat(d, { role: 'note', text: 'Tu as indiqué que c\'est guéri.', ...out });
+    });
+    render();
+    scrollChat();
+    return;
+  }
+  if ('coachretry' in ds) {
+    const d = load();
+    const last = d.coachChat?.at(-1);
+    if (!last || last.role !== 'user') return;
+    update((dd) => { delete dd.coachChat.at(-1).erreur; });
+    sendCoach(last.text);
+  }
+});
+document.addEventListener('submit', (e) => {
+  if (!e.target.matches('[data-coachform]')) return;
+  e.preventDefault();
+  const text = document.getElementById('coachtext')?.value.trim().slice(0, 1000);
+  if (!text || coachBusy) return;
+  update((d) => pushChat(d, { role: 'user', text }));
+  sendCoach(text);
+});
+document.addEventListener('input', (e) => { if (e.target.id === 'coachtext') coachDraft = e.target.value; });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 navigator.storage?.persist?.().catch(() => {});
