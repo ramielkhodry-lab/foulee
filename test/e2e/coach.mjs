@@ -43,7 +43,7 @@ const errors = [];
 const check = (name, ok, msg) => { if (!ok) errors.push(`${name} : ${msg}`); };
 const browser = await chromium.launch();
 for (const [name, dev] of Object.entries(devices)) {
-  const page = await browser.newPage({ ...dev, timezoneId: 'Europe/Paris', locale: 'fr-FR', serviceWorkers: 'block' });
+  const page = await browser.newPage({ ...dev, timezoneId: 'Europe/Paris', locale: 'fr-FR', serviceWorkers: 'block', reducedMotion: 'reduce' });
   await page.clock.install({ time: new Date('2026-11-30T14:00:00') });
   page.on('pageerror', (e) => errors.push(`${name} : ${e.message}`));
   let mode = 'ok';
@@ -117,6 +117,40 @@ for (const [name, dev] of Object.entries(devices)) {
   const st3 = await page.evaluate(() => JSON.parse(localStorage.getItem('foulee.v1')).settings);
   check(name, st3.coach === undefined, 'programme changé malgré la panne');
   await page.screenshot({ path: `${out}/${name}-6-indisponible.png` });
+  // Bulle : absente dans le chat, présente ailleurs ; glissée à gauche, sa place reste.
+  check(name, await page.$eval('.coach-bulle', (b) => b.hidden), 'bulle visible dans le chat');
+  await page.click('[data-coachback]');
+  await page.click('#tabs [data-tab="accueil"]');
+  await page.waitForTimeout(200);
+  check(name, !(await page.$eval('.coach-bulle', (b) => b.hidden)), "bulle absente de l'accueil");
+  await page.screenshot({ path: `${out}/${name}-7-bulle-droite.png` });
+  const b0 = await page.$eval('.coach-bulle', (b) => b.getBoundingClientRect().toJSON());
+  await page.mouse.move(b0.x + 28, b0.y + 28);
+  await page.mouse.down();
+  for (let k = 1; k <= 10; k++) await page.mouse.move(b0.x + 28 - k * 25, b0.y + 28 - k * 22);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  const b1 = await page.$eval('.coach-bulle', (b) => b.getBoundingClientRect().toJSON());
+  check(name, b1.x < 30 && Math.abs(b1.y - (b0.y - 220)) < 3, `bulle pas aimantée à gauche (${JSON.stringify(b1)})`);
+  check(name, (await page.textContent('#app')).includes('Bonjour'), 'le glisser a ouvert le chat');
+  await page.screenshot({ path: `${out}/${name}-8-bulle-deplacee.png` });
+  await page.reload();
+  await page.waitForTimeout(400);
+  const b2 = await page.$eval('.coach-bulle', (b) => b.getBoundingClientRect().toJSON());
+  check(name, Math.abs(b2.x - b1.x) < 2 && Math.abs(b2.y - b1.y) < 2, 'place de la bulle perdue au rechargement');
+  // Un toucher ouvre la conversation ; « Nouvelle conversation » range l'ancienne.
+  await page.click('.coach-bulle');
+  await page.waitForSelector('#coachtext');
+  await page.click('.coach-tools [data-coachnew]');
+  check(name, (await page.$$('.cmsg.user')).length === 0, 'nouvelle conversation pas vide');
+  await page.click('[data-coachlist]');
+  await page.waitForSelector('.conv-row');
+  check(name, /tendinite à l'épaule gauche/.test(await page.textContent('.conv-list')), 'ancienne conversation absente de la liste');
+  await page.screenshot({ path: `${out}/${name}-9-conversations.png` });
+  await page.click('.conv-row');
+  check(name, /conversation terminée/.test(await page.textContent('#app')) && (await page.$$('#coachtext')).length === 0, 'ancienne conversation pas en lecture seule');
+  check(name, (await page.$$('[data-coachundo]')).length === 0, 'Annuler dans une ancienne conversation');
+  await page.screenshot({ path: `${out}/${name}-10-ancienne.png` });
   await page.close();
 }
 await browser.close();

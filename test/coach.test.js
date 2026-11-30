@@ -161,3 +161,32 @@ test('Serveur coach : quota, limite par personne, IA en panne', async () => {
   for (let i = 0; i < COACH_DAILY; i++) await coachIA(e2, 'lim', body);
   await assert.rejects(coachIA(e2, 'lim', body), (e) => e.code === 'limite');
 });
+
+test('Coach : nouvelle conversation = l\'ancienne archivée (sans de quoi annuler), 12 au plus', async () => {
+  const { newConversation, conversationTitle, KEEP_ARCHIVES } = await import('../public/js/coach.js');
+  const d = { coachChat: [{ role: 'user', text: 'Tendinite épaule gauche', at: 1 }, { role: 'coach', text: 'Noté.', at: 2, annuler: { coach: null, muscuChoix: null }, lignes: ['x'] }] };
+  assert.equal(newConversation(d, 10), true);
+  assert.deepEqual(d.coachChat, []);
+  assert.equal(d.coachArchives.length, 1);
+  assert.equal(d.coachArchives[0].debut, 1);
+  assert.equal(d.coachArchives[0].fin, 2);
+  assert.equal(d.coachArchives[0].messages[1].annuler, undefined);
+  assert.deepEqual(d.coachArchives[0].messages[1].lignes, ['x']);
+  assert.equal(conversationTitle(d.coachArchives[0].messages), 'Tendinite épaule gauche');
+  assert.equal(newConversation(d, 11), false); // vide : rien
+  for (let i = 0; i < 20; i++) { d.coachChat = [{ role: 'user', text: `m${i}`, at: i }]; newConversation(d, 100 + i); }
+  assert.equal(d.coachArchives.length, KEEP_ARCHIVES);
+  assert.equal(d.coachArchives[0].messages[0].text, 'm19');
+});
+
+test('Bulle : aimantée au bord le plus proche, jamais sous les onglets ni hors écran', async () => {
+  const { snapBubble, bubbleTop } = await import('../public/js/coach.js');
+  const box = { w: 390, h: 844, size: 56, top: 20, bottom: 92 };
+  assert.equal(snapBubble(30, 300, box).side, 'left');
+  assert.equal(snapBubble(300, 300, box).side, 'right');
+  assert.ok(Math.abs(bubbleTop(snapBubble(300, 300, box), box) - 300) < 1);
+  assert.ok(bubbleTop(snapBubble(300, 840, box), box) <= 844 - 92 - 56); // au-dessus des onglets
+  assert.ok(Math.abs(bubbleTop(snapBubble(300, -50, box), box) - 20) < 1);
+  assert.equal(bubbleTop({}, box), Math.min(844 - 92 - 56, 0.62 * 844)); // place par défaut
+  assert.ok(bubbleTop({ side: 'right', y: 0.9 }, { ...box, h: 390 }) <= 390 - 92 - 56); // écran plus petit
+});
