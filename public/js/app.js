@@ -12,7 +12,7 @@ import { tipsOf, tipsSource, hasIA } from './conseils.js';
 import { GOALS_MUSCU, LIEUX, MATERIEL_PLUS, NIVEAUX_MUSCU, MUSCLES, ZONES, alternatives, byId, muscuPlan, nextSeance, nextLoad, sansCharge, tonnage, zonesBloquees } from './muscu.js';
 import { createGuided, currentExercise, suggestedReps, setDone, skipExercise, restLeft, adjustRest, endRest, quickRest, finish, elapsedSec as guidedElapsed, setsDone, setsTotal, restTrack, startCountdown, countLeft, endCountdown, swapExercise, startHold, cancelHold, stopHold, holdLead, holdElapsed, holdOver, holdTrack, pause as pauseGuided, resume as resumeGuided } from './muscu-live.js';
 import { replayRun, replayMuscu, canReplay } from './refaire.js';
-import { coachContext, coachMessages, applyActions, snapshot, restore, lastUndoable, coachFailure, coachOf, KEEP_MESSAGES } from './coach.js';
+import { coachContext, coachMessages, applyActions, snapshot, restore, lastUndoable, coachFailure, coachOf, KEEP_MESSAGES, KEEP_ARCHIVES, conversationTitle, newConversation, snapBubble, bubbleTop } from './coach.js';
 import { drawCard, canvasBlob, fileName } from './share.js';
 import { testSession, isTest } from './test-seance.js';
 import { courseLibreSession, courseLibreCfg, isCourseLibre, BORNES as CL_BORNES } from './course-libre.js';
@@ -118,6 +118,8 @@ const whyTips = (p) => `
 // --- Coach ------------------------------------------------------------------------
 let coachBusy = false;
 let coachDraft = '';
+let coachView = null; // null = conversation en cours, 'liste', ou id d'une ancienne conversation
+let coachFrom = 'programme'; // écran où revenir
 
 // Accès au coach depuis Programme (seulement si la muscu fait partie du programme).
 function coachEntry(d) {
@@ -2112,20 +2114,47 @@ const screens = {
   coach() {
     const d = load();
     const chat = d.coachChat || [];
+    const archives = Array.isArray(d.coachArchives) ? d.coachArchives : [];
     const undo = lastUndoable(chat);
     const blessures = coachOf(d.settings).blessures;
-    const bubble = (m, i) => {
-      if (m.role === 'user') return `<div class="cmsg user"><p>${esc(m.text)}</p>${m.erreur ? `<p class="cmsg-err">${esc(m.erreur)}</p>${i === chat.length - 1 ? '<button class="day-link" data-coachretry>Renvoyer</button>' : ''}` : ''}</div>`;
-      if (m.role === 'note') return `<div class="cmsg note"><p>${esc(m.text)}</p>${changesBlock(m, i, undo)}</div>`;
-      return `<div class="cmsg coach"><p>${esc(m.text)}</p>${changesBlock(m, i, undo)}</div>`;
+    const bubble = (m, i, list, live = true) => {
+      if (m.role === 'user') return `<div class="cmsg user"><p>${esc(m.text)}</p>${m.erreur ? `<p class="cmsg-err">${esc(m.erreur)}</p>${live && i === list.length - 1 ? '<button class="day-link" data-coachretry>Renvoyer</button>' : ''}` : ''}</div>`;
+      return `<div class="cmsg ${m.role === 'note' ? 'note' : 'coach'}"><p>${esc(m.text)}</p>${changesBlock(m, i, live ? undo : -1)}</div>`;
     };
+    const back = `<button class="day-link" data-coachback style="margin:0 0 8px;padding:0">‹ Retour</button>`;
+    const tools = `<div class="coach-tools"><button class="btn-ghost small-btn" data-coachlist>Conversations${archives.length ? ` (${archives.length + (chat.length ? 1 : 0)})` : ''}</button>${chat.length ? '<button class="btn-ghost small-btn" data-coachnew>+ Nouvelle conversation</button>' : ''}</div>`;
+    // Liste des conversations, la plus récente d'abord.
+    if (coachView === 'liste') {
+      const row = (c, id, en) => `<button class="conv-row" data-coachopen="${esc(id)}"><span><b>${esc(conversationTitle(c.messages))}</b><span>${en ? 'En cours · ' : ''}${esc(shortDate(new Date(c.fin).toLocaleDateString('sv-SE')))} · ${c.messages.length} message${c.messages.length > 1 ? 's' : ''}</span></span><i>›</i></button>`;
+      return `
+        ${back}
+        <h1>Conversations</h1>
+        <button class="btn-primary" data-coachnew style="margin:0 0 14px">+ Nouvelle conversation</button>
+        <div class="conv-list">
+          ${chat.length ? row({ messages: chat, fin: chat.at(-1).at || Date.now() }, 'courante', true) : ''}
+          ${archives.map((c) => row(c, c.id, false)).join('')}
+          ${!chat.length && !archives.length ? '<p class="muted">Aucune conversation pour l\'instant.</p>' : ''}
+        </div>
+        <p class="muted small">Les ${KEEP_ARCHIVES} dernières conversations sont gardées et synchronisées avec ton compte. Les changements d'une ancienne conversation ne s'annulent plus d'ici : demande au coach, ou retire la blessure.</p>`;
+    }
+    // Ancienne conversation : lecture seule.
+    const arch = coachView && archives.find((c) => c.id === coachView);
+    if (arch) {
+      return `
+        <button class="day-link" data-coachlist style="margin:0 0 8px;padding:0">‹ Conversations</button>
+        <h1 class="conv-title">${esc(conversationTitle(arch.messages))}</h1>
+        <p class="muted small" style="margin-top:-6px">${esc(dateLabel(new Date(arch.debut).toLocaleDateString('sv-SE')))} · conversation terminée</p>
+        <div class="chat">${arch.messages.map((m, i) => bubble(m, i, arch.messages, false)).join('')}</div>
+        <button class="btn-primary" data-coachnew>Nouvelle conversation</button>`;
+    }
     return `
-      <button class="day-link" data-tab="programme" style="margin:0 0 8px;padding:0">‹ Programme</button>
+      ${back}
       <h1>Coach</h1>
       <p class="muted small" style="margin-top:-6px">Il peut changer tes séances de musculation : retirer, remplacer ou ajouter un exercice, noter une blessure. Chaque changement s'affiche et peut être annulé. La course suit toujours ses règles.</p>
+      ${tools}
       ${blessures.length ? `<div class="coach-inj"><b>Blessure${blessures.length > 1 ? 's' : ''} notée${blessures.length > 1 ? 's' : ''}</b>${blessures.map((b) => `<span class="chip-inj">${esc(ZONES[b.zone])}${b.cote && b.cote !== 'les deux' ? ` ${esc(b.cote)}` : ''}${b.note ? ` · ${esc(b.note)}` : ''}<button data-coachheal="${esc(b.zone)}" aria-label="C'est guéri">C'est guéri</button></span>`).join('')}<p class="muted small" style="margin:6px 0 0">Aucun exercice qui sollicite ${blessures.length > 1 ? 'ces zones' : 'cette zone'} dans tes séances, tant que tu ne dis pas que c'est guéri.</p></div>` : ''}
       <div class="chat" id="chat">
-        ${chat.length ? chat.map(bubble).join('') : `<div class="cmsg coach"><p>Dis-moi ce qui se passe : une douleur, un exercice qui ne te va pas, ce que tu veux renforcer. Exemple : « J'ai une tendinite à l'épaule gauche, adapte mes séances et renforce le bas du corps pour la course. »</p></div>`}
+        ${chat.length ? chat.map((m, i) => bubble(m, i, chat)).join('') : `<div class="cmsg coach"><p>Dis-moi ce qui se passe : une douleur, un exercice qui ne te va pas, ce que tu veux renforcer. Exemple : « J'ai une tendinite à l'épaule gauche, adapte mes séances et renforce le bas du corps pour la course. »</p></div>`}
         ${coachBusy ? '<div class="cmsg coach wait"><p>Le coach réfléchit…</p></div>' : ''}
       </div>
       <form class="chat-in" data-coachform>
@@ -2916,6 +2945,7 @@ function render() {
   app.innerHTML = screens[current]();
   for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === (TAB_OF[current] || current));
   document.body.classList.toggle('is-live', current === 'live' || current === 'muscu');
+  showBulle();
   mountMaps();
   mountPrepParcours();
   mountLiveParcours();
@@ -4460,12 +4490,81 @@ document.addEventListener('visibilitychange', () => {
   fetchCardio({ force: current === 'bilan' });
 });
 
+// Bulle du coach : toujours à l'écran (sauf en séance guidée et dans le chat), déplaçable au
+// doigt, aimantée au bord le plus proche. Sa place est gardée sur cet appareil.
+function openCoach() {
+  if (current !== 'coach') coachFrom = ['live', 'muscu', 'bilan', 'saisie', 'questionnaire'].includes(current) ? 'accueil' : current;
+  coachView = null;
+  go('coach');
+  scrollChat();
+}
+const BULLE_KEY = 'foulee.bulle';
+const BULLE = 56;
+const bulle = document.createElement('button');
+bulle.className = 'coach-bulle';
+bulle.setAttribute('aria-label', 'Parler au coach');
+bulle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4A2.5 2.5 0 0 1 3.5 13.5z"/><path d="M8 8.5h8M8 11.5h5"/></svg>';
+bulle.hidden = true;
+document.body.appendChild(bulle);
+const bulleBox = () => ({ w: innerWidth, h: innerHeight, size: BULLE, top: 12 + (parseFloat(getComputedStyle(document.body).paddingTop) || 0), bottom: (document.getElementById('tabs')?.offsetHeight || 80) + 12 });
+const bullePos = () => { try { return JSON.parse(localStorage.getItem(BULLE_KEY)) || {}; } catch { return {}; } };
+function placeBulle() {
+  const pos = bullePos();
+  bulle.style.left = bulle.style.right = '';
+  bulle.classList.toggle('left', pos.side === 'left');
+  bulle.style.top = `${bubbleTop(pos, bulleBox())}px`;
+}
+function showBulle() {
+  const d = load();
+  bulle.hidden = !practiced(d, 'muscu') || ['live', 'muscu', 'coach', 'questionnaire'].includes(current);
+  if (!bulle.hidden) placeBulle();
+}
+let drag = null;
+let dragged = false;
+bulle.addEventListener('pointerdown', (e) => {
+  drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, r: bulle.getBoundingClientRect() };
+  dragged = false;
+  bulle.setPointerCapture(e.pointerId);
+});
+bulle.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const dx = e.clientX - drag.x0;
+  const dy = e.clientY - drag.y0;
+  if (!dragged && Math.hypot(dx, dy) < 8) return;
+  dragged = true;
+  bulle.classList.add('drag');
+  bulle.style.right = 'auto';
+  bulle.style.left = `${Math.min(innerWidth - BULLE, Math.max(0, drag.r.left + dx))}px`;
+  bulle.style.top = `${Math.min(innerHeight - BULLE, Math.max(0, drag.r.top + dy))}px`;
+});
+const endDrag = (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  drag = null;
+  bulle.classList.remove('drag');
+  if (!dragged) return;
+  const r = bulle.getBoundingClientRect();
+  try { localStorage.setItem(BULLE_KEY, JSON.stringify(snapBubble(r.left, r.top, bulleBox()))); } catch {}
+  placeBulle();
+};
+bulle.addEventListener('pointerup', endDrag);
+bulle.addEventListener('pointercancel', endDrag);
+bulle.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (dragged) { dragged = false; return; }
+  openCoach();
+});
+addEventListener('resize', () => { if (!bulle.hidden) placeBulle(); });
+
 // Coach : ouvrir, envoyer, annuler le dernier changement, blessure guérie.
 document.addEventListener('click', (e) => {
   const t = e.target.closest('button');
   if (!t) return;
   const ds = t.dataset;
-  if ('coach' in ds) { go('coach'); scrollChat(); return; }
+  if ('coach' in ds) { openCoach(); return; }
+  if ('coachback' in ds) { coachView = null; go(coachFrom); return; }
+  if ('coachlist' in ds) { coachView = 'liste'; render(); window.scrollTo(0, 0); return; }
+  if (ds.coachopen) { coachView = ds.coachopen === 'courante' ? null : ds.coachopen; render(); if (!coachView) scrollChat(); else window.scrollTo(0, 0); return; }
+  if ('coachnew' in ds) { if (coachBusy) return; update((d) => newConversation(d)); coachView = null; coachDraft = ''; render(); window.scrollTo(0, 0); return; }
   if ('coachundo' in ds) {
     update((d) => {
       const i = lastUndoable(d.coachChat);

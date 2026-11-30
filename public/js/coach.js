@@ -214,3 +214,40 @@ export function coachFailure(code, when = null) {
     default: return "Coach indisponible pour l'instant : l'IA ne répond pas. Ton programme n'a pas changé. Réessaie dans quelques minutes.";
   }
 }
+
+// --- Conversations ------------------------------------------------------------
+// coachChat reste la conversation en cours (format inchangé). Les anciennes vont dans
+// coachArchives (optionnel) : [{ id, debut, fin, messages }], la plus récente d'abord.
+// On n'y garde pas de quoi annuler : seul un changement de la conversation en cours s'annule.
+export const KEEP_ARCHIVES = 12;
+
+export const conversationTitle = (messages = []) => {
+  const first = messages.find((m) => m.role === 'user' && m.text);
+  return first ? clip(first.text, 70) + (clip(first.text, 999).length > 70 ? '…' : '') : 'Conversation';
+};
+
+// Range la conversation en cours et en ouvre une vide. Ne fait rien si elle est vide.
+export function newConversation(d, now = Date.now()) {
+  const chat = (d.coachChat || []).filter((m) => m && m.text);
+  if (!chat.length) return false;
+  const messages = chat.map(({ annuler, ...m }) => m);
+  const archive = { id: `c${now.toString(36)}`, debut: messages[0].at || now, fin: messages.at(-1).at || now, messages };
+  d.coachArchives = [archive, ...(Array.isArray(d.coachArchives) ? d.coachArchives : [])].slice(0, KEEP_ARCHIVES);
+  d.coachChat = [];
+  return true;
+}
+
+// --- Bulle --------------------------------------------------------------------
+// Position gardée sur l'appareil : un bord (gauche ou droite) et une hauteur en fraction de
+// l'écran, pour rester au même endroit si l'écran tourne ou change de taille.
+// Lâchée : aimantée au bord le plus proche, jamais sous la barre d'onglets ni hors de l'écran.
+export function snapBubble(x, y, { w, h, size = 56, top = 8, bottom = 96 }) {
+  const side = x + size / 2 < w / 2 ? 'left' : 'right';
+  const maxY = Math.max(top, h - bottom - size);
+  const cy = Math.min(maxY, Math.max(top, y));
+  return { side, y: h > 0 ? Math.round((cy / h) * 1000) / 1000 : 0.6 };
+}
+export function bubbleTop(pos, { h, size = 56, top = 8, bottom = 96 }) {
+  const y = (Number.isFinite(pos?.y) ? pos.y : 0.62) * h;
+  return Math.min(Math.max(top, h - bottom - size), Math.max(top, y));
+}

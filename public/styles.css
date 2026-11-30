@@ -816,3 +816,20 @@ body.flash-muscu { animation: flash-muscu 1.5s ease-out; }
 .chat-in { position: sticky; bottom: calc(68px + env(safe-area-inset-bottom)); display: flex; gap: 8px; align-items: flex-end; padding: 10px 0; background: var(--bg, #000); }
 .chat-in textarea { flex: 1; min-width: 0; resize: none; font: inherit; font-size: 16px; padding: 10px 12px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.06); color: inherit; }
 .chat-in button { flex: none; width: auto; min-width: 0; min-height: 48px; font-size: 16px; padding-left: 18px; padding-right: 18px; }
+
+/* Bulle du coach */
+.coach-bulle { position: fixed; right: 12px; z-index: 6; width: 56px; height: 56px; min-height: 0; padding: 0; border-radius: 50%; border: 0; background: var(--muscu); color: var(--on-accent); display: grid; place-items: center; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55), 0 0 0 3px var(--bg); touch-action: none; transition: left 0.18s ease, right 0.18s ease, top 0.18s ease, transform 0.12s ease; -webkit-user-select: none; user-select: none; }
+.coach-bulle.left { right: auto; left: 12px; }
+.coach-bulle.drag { transition: none; transform: scale(1.08); }
+.coach-bulle[hidden] { display: none; }
+.coach-bulle svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.coach-tools { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
+.coach-tools .small-btn { width: auto; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); }
+.conv-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.conv-row { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 14px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); color: inherit; }
+.conv-row > span { flex: 1; min-width: 0; }
+.conv-row b { display: block; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
+.conv-row span span { font-size: 13px; color: var(--muted); }
+.conv-row i { font-style: normal; font-size: 22px; color: var(--muscu); }
+.conv-title { font-size: 26px; line-height: 1.15; }
+@media (prefers-reduced-motion: reduce) { .coach-bulle { transition: none; } }
