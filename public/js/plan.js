@@ -285,54 +285,117 @@ export function palierDesTests(history, max = LEVELS.length) {
   return { level: Math.min(...res.map((r) => r.level)), confirme: res.length >= 2, levels: res.map((r) => r.level), lastId: tests.at(-1).id };
 }
 
-// Natation : +2 longueurs par rapport à la dernière séance (environ +10 %), plafonné
-// par l'objectif (60 longueurs sans questionnaire).
-// - douleur ou difficulté 5 : 2 longueurs de moins ;
-// - difficulté 4, ou essoufflement et fatigue à 4 ou plus : même volume ;
-// - sinon : +2 longueurs.
+// --- Natation par paliers ------------------------------------------------------
+// Palier N = N × 100 m (4 longueurs en bassin de 25 m). Comme pour la course, on ne monte que
+// d'un palier à la fois, et seulement :
+// - après 2 séances de suite au même palier, objectif atteint, sans difficulté forte ;
+// - ou après une séance notée facile (1-2).
+// Nager bien plus que prévu un jour ne fait jamais sauter de palier.
+// - douleur ou difficulté 5 : un palier de moins ;
+// - difficulté 4, ou essoufflement et fatigue à 4 ou plus, ou objectif pas atteint : même palier.
+// Objectif de chaque séance : swim.palier (enregistré depuis cette version). Sans lui (séances
+// plus anciennes), l'objectif qu'avait donné l'ancienne règle : longueurs précédentes + 2.
 // Volume choisi (avec le coach) : settings.natationManuel { longueurs, at }, valable jusqu'à
 // la prochaine séance de natation faite après `at`. Puis reprise après une pause (voir pauseOf).
+export const SWIM_PAS_M = 100;
+export const palierLongueurs = (p, bassin = 25) => Math.max(1, Math.round((p * SWIM_PAS_M) / (bassin || 25)));
+// Plus haut palier entièrement nagé avec ces longueurs (0 si moins que le palier 1).
+export function swimPalierOf(longueurs, bassin = 25) {
+  let p = 0;
+  while (p < 200 && palierLongueurs(p + 1, bassin) <= longueurs) p++;
+  return p;
+}
+export const swimMaxPalier = (maxLongueurs = 60, bassin = 25) => Math.max(1, swimPalierOf(maxLongueurs, bassin));
+
+const swimsOf = (history) => history.filter((h) => h.sport === 'natation' && h.swim?.longueurs).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+const bassinOf = (h, opts) => h?.swim?.bassinM || opts.bassin || 25;
+
+// Palier visé par la séance swims[i].
+export function swimTarget(swims, i, opts = {}) {
+  const h = swims[i];
+  const b = bassinOf(h, opts);
+  if (h.swim.palier > 0) return h.swim.palier;
+  if (h.swim.objectif > 0) return Math.max(1, swimPalierOf(h.swim.objectif, b));
+  // Séance enregistrée avant les paliers : l'objectif que donnait l'ancienne règle d'après la
+  // séance précédente ; pour la toute première, ce qui a été nagé.
+  const prev = swims[i - 1];
+  return Math.max(1, swimPalierOf(prev ? ancienneRegle(prev, opts.maxLongueurs ?? 60) : h.swim.longueurs, b));
+}
+function ancienneRegle(h, cap) {
+  const n = h.swim.longueurs;
+  if (hasPain(h) || h.difficulte === 5) return Math.min(cap, Math.max(4, n - 2));
+  if (hardSwim(h)) return Math.min(cap, n);
+  return Math.min(cap, n + 2);
+}
+
+const swimOut = (palier, bassin, max, reason, extra = {}) => {
+  const longueurs = palierLongueurs(palier, bassin);
+  return { longueurs, palier, max, bassin, distance: longueurs * bassin, reason, ...extra };
+};
+const lgTxt = (p, b) => `${palierLongueurs(p, b)} longueurs`;
+const hardSwim = (h) => h.difficulte === 4 || ((h.essoufflement || 0) >= 4 && (h.fatigue || 0) >= 4);
+
 export function nextSwim(history, opts = {}) {
   const cap = opts.maxLongueurs ?? 60;
   const m = opts.natationManuel;
   if (m?.longueurs && !history.some((h) => h.sport === 'natation' && String(h.date) > String(m.at))) {
     const longueurs = Math.min(cap, Math.max(4, Math.round(m.longueurs)));
     const bassin = history.filter((h) => h.sport === 'natation' && h.swim?.bassinM).at(-1)?.swim.bassinM || opts.bassin || 25;
-    return { longueurs, bassin, reason: `${longueurs} longueurs, choisi avec le coach. Ensuite, le programme repart de ton bilan.`, manuel: true };
+    return { longueurs, palier: Math.max(1, swimPalierOf(longueurs, bassin)), max: swimMaxPalier(cap, bassin), bassin, distance: longueurs * bassin, reason: `${longueurs} longueurs, choisi avec le coach. Ensuite, le programme repart de ton bilan.`, manuel: true };
   }
   const res = swimRules(history, opts);
   const p = pauseOf(history, 'natation', opts.today, opts.joursNatation, opts.decalages);
-  const n = history.filter((h) => h.sport === 'natation' && h.swim?.longueurs).sort((a, b) => String(a.date).localeCompare(String(b.date))).at(-1)?.swim.longueurs;
+  const lastSwim = swimsOf(history).at(-1);
+  const n = lastSwim?.swim.longueurs;
   if (!p || !n) return res;
-  const to = Math.min(cap, Math.max(4, Math.round(n * PAUSE_NATATION[p.rank])));
+  // Reprise : 80 % puis 65 % de la distance de la dernière séance, arrondi au palier le plus proche.
+  const toP = Math.min(res.max, Math.max(1, Math.round((n * bassinOf(lastSwim, opts) * PAUSE_NATATION[p.rank]) / SWIM_PAS_M)));
+  const to = palierLongueurs(toP, res.bassin);
   if (to >= res.longueurs) return res;
   const why = `${manqueesLabel(p)} en natation`;
-  const ask = { key: p.key, from: res.longueurs, to, why, pause: p.manquees, last: n };
+  const ask = { key: p.key, from: res.longueurs, to, fromPalier: res.palier, toPalier: toP, why, pause: p.manquees, last: n };
   const c = opts.natationChoix?.key === ask.key ? opts.natationChoix.choix : null;
-  if (c === 'maintenir') return { ...res, reason: `Tu as choisi de garder ${res.longueurs} longueurs malgré ${why}.`, ask: { ...ask, choix: c } };
-  return { ...res, longueurs: to, reason: `Reprise après ${why} : ${to} longueurs, environ ${Math.round(PAUSE_NATATION[p.rank] * 100)} % de ta dernière séance (${n}).`, ask: { ...ask, choix: c } };
+  if (c === 'maintenir') return { ...res, reason: `Tu as choisi de garder le palier ${res.palier} (${res.longueurs} longueurs) malgré ${why}.`, ask: { ...ask, choix: c } };
+  return { ...swimOut(toP, res.bassin, res.max, `Reprise après ${why} : palier ${toP}, ${to} longueurs, environ ${Math.round(PAUSE_NATATION[p.rank] * 100)} % de ta dernière séance (${n}).`), ask: { ...ask, choix: c } };
 }
 
 function swimRules(history, opts = {}) {
   const cap = opts.maxLongueurs ?? 60;
-  const swims = history.filter((h) => h.sport === 'natation' && h.swim?.longueurs).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const swims = swimsOf(history);
   const last = swims.at(-1);
-  const bassin = last?.swim.bassinM || opts.bassin || 25;
+  const bassin = bassinOf(last, opts);
+  const max = swimMaxPalier(cap, bassin);
   if (!last) {
-    const n = Math.min(cap, opts.startLongueurs ?? 16);
-    return { longueurs: n, bassin, reason: `Première séance : ${n} longueurs, à ton rythme, avec des pauses.` };
+    const p = Math.min(max, Math.max(1, swimPalierOf(Math.min(cap, opts.startLongueurs ?? 16), bassin)));
+    return swimOut(p, bassin, max, `Première séance : palier ${p}, ${lgTxt(p, bassin)}, à ton rythme, avec des pauses.`);
   }
+  const i = swims.length - 1;
+  const t = Math.min(max, swimTarget(swims, i, opts));
   const n = last.swim.longueurs;
+  const fait = swimPalierOf(n, bassin);
+  const plus = fait > t ? ` Tu en as fait ${n} : bien, mais un bon jour ne fait pas sauter de palier.` : '';
   if (hasPain(last) || last.difficulte === 5) {
-    const longueurs = Math.min(cap, Math.max(4, n - 2));
-    return { longueurs, bassin, reason: `Dernière séance ${hasPain(last) ? 'douloureuse' : 'très dure'} (${n} longueurs) : on redescend à ${longueurs}.` };
+    const p = Math.max(1, Math.min(t - 1, fait));
+    return swimOut(p, bassin, max, `Dernière séance ${hasPain(last) ? 'douloureuse' : 'très dure'} (${n} longueurs) : on redescend au palier ${p}, ${lgTxt(p, bassin)}.`);
   }
-  if (last.difficulte === 4 || ((last.essoufflement || 0) >= 4 && (last.fatigue || 0) >= 4)) {
-    return { longueurs: Math.min(cap, n), bassin, reason: `Dernière séance dure (${n} longueurs) : on garde ${Math.min(cap, n)} longueurs, avec plus de pauses.` };
+  if (hardSwim(last)) return swimOut(t, bassin, max, `Dernière séance dure (${n} longueurs) : on garde le palier ${t}, ${lgTxt(t, bassin)}, avec plus de pauses.`);
+  if (fait < t) return swimOut(t, bassin, max, `Objectif pas atteint la dernière fois (${n} longueurs sur ${palierLongueurs(t, bassin)}) : on garde le palier ${t}.`);
+  if (t >= max) return swimOut(max, bassin, max, `Objectif atteint : palier ${max}, ${lgTxt(max, bassin)}, on garde ce volume.`);
+  if (last.difficulte && last.difficulte <= 2) {
+    return swimOut(t + 1, bassin, max, `Dernière séance facile : palier ${t + 1}, ${lgTxt(t + 1, bassin)}. Un seul palier à la fois.`);
   }
-  if (n >= cap) return { longueurs: cap, bassin, reason: `Objectif atteint : ${cap} longueurs, on garde ce volume.` };
-  const longueurs = Math.min(cap, n + 2);
-  return { longueurs, bassin, reason: `Dernière fois ${n} longueurs : on ajoute 2 longueurs.` };
+  const prev = swims[i - 1];
+  const prevOk = prev && swimTarget(swims, i - 1, opts) === t && swimPalierOf(prev.swim.longueurs, bassinOf(prev, opts)) >= t && !hasPain(prev) && prev.difficulte !== 5 && !hardSwim(prev);
+  if (prevOk) return swimOut(t + 1, bassin, max, `Deux séances réussies au palier ${t} : on passe au palier ${t + 1}, ${lgTxt(t + 1, bassin)}.`);
+  return swimOut(t, bassin, max, `${last.difficulte ? 'Objectif atteint' : 'Objectif atteint (difficulté non notée)'} : on refait le palier ${t}, ${lgTxt(t, bassin)}, une fois pour le consolider avant de monter.${plus}`);
+}
+
+// Objectif à enregistrer avec une séance de natation : le palier prévu ce jour-là.
+export function swimObjectif(history, settings, q, date) {
+  const day = dateOnly(date);
+  const before = history.filter((h) => dateOnly(h.date) < day || (dateOnly(h.date) === day && String(h.date) < String(date)));
+  const r = nextSwim(before, { ...planOptions(q, settings), today: day });
+  return { objectif: r.longueurs, palier: r.palier };
 }
 
 // focus 'respiration' : la gêne notée au dernier bilan remplace le premier bloc par un éducatif.
@@ -464,8 +527,12 @@ export function upcoming(history, settings, from, days = 14, q = null) {
         swimDated = true;
         if (date !== from) { swim = nextSwim(history, { ...opts, today: date }); swimLongueurs = swim.longueurs; swimReason = swim.reason; }
       }
-      out.push({ date, sport: 'natation', longueurs: swimLongueurs, bassin: swim.bassin, distance: swimLongueurs * swim.bassin, plan: swimPlan(swimLongueurs, swimFocus), focus: swimFocus, reason: moveNote(date, 'natation', takeNote('natation', swimReason)), ...takeTips('natation'), ...movedTag(date, 'natation'), ...(swim.ask && !out.some((x) => x.sport === 'natation') ? { ask: swim.ask } : {}) });
-      swimLongueurs = Math.min(opts.maxLongueurs, swimLongueurs + 2);
+      out.push({ date, sport: 'natation', longueurs: swimLongueurs, palier: swim.palier, maxPalier: swim.max, bassin: swim.bassin, distance: swimLongueurs * swim.bassin, plan: swimPlan(swimLongueurs, swimFocus), focus: swimFocus, reason: moveNote(date, 'natation', takeNote('natation', swimReason)), ...takeTips('natation'), ...movedTag(date, 'natation'), ...(swim.ask && !out.some((x) => x.sport === 'natation') ? { ask: swim.ask } : {}) });
+      // Hypothèse pour les suivantes : objectif atteint, difficulté 3 (une montée toutes les 2 séances).
+      const simSwim = [...history, { sport: 'natation', date: `${date}T23:59`, swim: { longueurs: swimLongueurs, bassinM: swim.bassin, palier: swim.palier }, difficulte: 3 }];
+      history = simSwim;
+      swim = nextSwim(simSwim, opts);
+      swimLongueurs = swim.longueurs;
       swimReason = 'Prévu si la séance précédente se passe bien. Recalculé après ton bilan.';
     }
     if (free() && isDay('muscu', joursMuscu, date, wd)) {
@@ -583,9 +650,12 @@ export function afterBilan(history, entry, settings, from, q = null) {
     out.verdict = !was ? 'suite' : next.level > was ? 'monte' : next.level < was ? 'recul' : 'garde';
     out.titre = { monte: `Palier ${was} → ${next.level}`, recul: `Retour au palier ${next.level}`, garde: `On garde le palier ${next.level}`, suite: `Prochaine course : palier ${next.level}` }[out.verdict];
   } else if (sport === 'natation') {
-    const was = entry.swim?.longueurs;
-    out.verdict = !was ? 'suite' : next.longueurs > was ? 'monte' : next.longueurs < was ? 'recul' : 'garde';
-    out.titre = { monte: `${was} → ${next.longueurs} longueurs`, recul: `On redescend à ${next.longueurs} longueurs`, garde: `On garde ${next.longueurs} longueurs`, suite: `Prochaine séance : ${next.longueurs} longueurs` }[out.verdict];
+    // Comparé au palier visé par la séance (pas aux longueurs faites : nager plus ne fait pas monter d'un coup).
+    const swims = swimsOf(history);
+    const i = swims.findIndex((h) => h === entry || (entry.id && h.id === entry.id));
+    const was = entry.swim?.longueurs ? (i >= 0 ? swimTarget(swims, i, planOptions(q, settings)) : entry.swim.palier || null) : null;
+    out.verdict = !was ? 'suite' : next.palier > was ? 'monte' : next.palier < was ? 'recul' : 'garde';
+    out.titre = { monte: `Palier ${was} → ${next.palier} · ${next.longueurs} longueurs`, recul: `Retour au palier ${next.palier} · ${next.longueurs} longueurs`, garde: `On garde le palier ${next.palier} · ${next.longueurs} longueurs`, suite: `Prochaine séance : palier ${next.palier} · ${next.longueurs} longueurs` }[out.verdict];
   } else {
     const ups = next.exercices.filter((x) => x.poids && entry.exercices?.some((e) => e.id === x.id && Number(e.poids) && x.poids > Number(e.poids)));
     out.verdict = ups.length ? 'monte' : 'garde';

@@ -27,13 +27,14 @@ test('règles de progression', () => {
   assert.equal(nextRunLevel([incomplete]).level, 3, 'séance pas finie : on refait');
 });
 
-test('historique de Rami : vendredi = 6 × (3+2), mercredi = 30 longueurs', () => {
+test('historique de Rami : vendredi = 6 × (3+2), mercredi = palier 6 (24 longueurs)', () => {
   const data = JSON.parse(readFileSync(new URL('./fixtures/historique.json', import.meta.url)));
   const plan = upcoming(data.history, {}, '2026-10-27', 7);
   const wed = plan.find((p) => p.date === '2026-10-28');
   const fri = plan.find((p) => p.date === '2026-10-30');
   assert.equal(wed.sport, 'natation');
-  assert.equal(wed.longueurs, 30);
+  assert.equal(wed.longueurs, 24); // 20, 20 (palier 5 réussi 2 fois) puis 28 : un palier de plus
+  assert.equal(wed.palier, 6);
   assert.equal(fri.sport, 'course');
   assert.equal(fri.level, 2);
   assert.match(fri.reason, /pas noté la difficulté/);
@@ -51,9 +52,9 @@ test('une séance déjà faite ce jour-là disparaît du programme', () => {
   assert.deepEqual(plan, []);
 });
 
-test('natation : +2 longueurs, maintien si difficile', () => {
+test('natation : palier consolidé une fois, maintien si difficile', () => {
   const sw = (l, extra = {}) => ({ sport: 'natation', date: '2026-10-14', swim: { bassinM: 25, longueurs: l }, ...extra });
-  assert.equal(nextSwim([sw(28)]).longueurs, 30);
+  assert.equal(nextSwim([sw(28)]).longueurs, 28);
   assert.equal(nextSwim([sw(28, { difficulte: 4 })]).longueurs, 28);
   assert.equal(nextSwim([]).longueurs, 16);
 });
@@ -99,7 +100,7 @@ test('natation de Rami du 28/10 (4/5 partout, avale de l’eau) : même volume, 
   const history = [...data.history, swim];
   const r = afterBilan(history, swim, {}, '2026-10-28');
   assert.equal(r.verdict, 'garde');
-  assert.equal(r.next.longueurs, 30);
+  assert.equal(r.next.longueurs, 28); // objectif 30 (palier 7), séance dure : palier 7 gardé
   assert.equal(r.next.date, '2026-11-04');
   assert.ok(r.conseils.some((t) => /bulles|souffle tout/i.test(t)), 'conseil respiration');
   assert.equal(r.next.focus, 'respiration');
@@ -113,9 +114,9 @@ test('natation de Rami du 28/10 (4/5 partout, avale de l’eau) : même volume, 
 
 test('natation : recul si douleur ou difficulté 5, montée sinon', () => {
   const sw = (l, extra = {}) => ({ sport: 'natation', date: '2026-10-14', swim: { bassinM: 25, longueurs: l }, ...extra });
-  assert.equal(nextSwim([sw(30, { difficulte: 5 })]).longueurs, 28);
-  assert.equal(nextSwim([sw(30, { douleur: 'épaule' })]).longueurs, 28);
-  assert.equal(nextSwim([sw(30, { essoufflement: 4, fatigue: 4, difficulte: 3 })]).longueurs, 30);
+  assert.equal(nextSwim([sw(30, { difficulte: 5 })]).longueurs, 24); // palier 7 → 6
+  assert.equal(nextSwim([sw(30, { douleur: 'épaule' })]).longueurs, 24);
+  assert.equal(nextSwim([sw(30, { essoufflement: 4, fatigue: 4, difficulte: 3 })]).longueurs, 28);
   assert.equal(nextSwim([sw(30, { difficulte: 2 })]).longueurs, 32);
 });
 
@@ -308,4 +309,42 @@ test('deux séances le même jour : la muscu du samedi ajoutée au vendredi, la 
   assert.match(dropMove([], { decalages: r.decalages }, from, Q_R3, ven, '2026-12-04').error ?? 'même jour', /même jour|déjà/);
   // Sans décalage : toujours une seule séance par jour.
   assert.ok(upcoming([], {}, from, 84, Q_R3).every((p, i, a) => !a.some((x, j) => j !== i && x.date === p.date)));
+});
+
+// --- Natation par paliers (cas de Rami du 2 décembre) ------------------------------
+test('natation : 41 longueurs pour un objectif de 32, le palier monte d’un seul cran au plus', async () => {
+  const { swimPalierOf, palierLongueurs } = await import('../public/js/plan.js');
+  assert.equal(palierLongueurs(8), 32);
+  assert.equal(palierLongueurs(8, 50), 16);
+  assert.equal(swimPalierOf(41), 10);
+  assert.equal(swimPalierOf(3), 0);
+  const sw = (id, date, l, extra = {}) => ({ id, sport: 'natation', date, swim: { bassinM: 25, longueurs: l, ...(extra.swim || {}) }, difficulte: 3, ...extra, swim: { bassinM: 25, longueurs: l, ...(extra.swim || {}) } });
+  // Anciennes séances (sans palier enregistré) : 30 puis 41, objectif de l'époque 32.
+  const h = [sw('a', '2026-11-25T19:00', 30), sw('b', '2026-12-02T19:00', 41)];
+  const n = nextSwim(h);
+  assert.deepEqual([n.palier, n.longueurs], [8, 32], 'difficulté 3 : on consolide 32, pas 41');
+  assert.match(n.reason, /ne fait pas sauter de palier/);
+  const facile = nextSwim([h[0], { ...h[1], difficulte: 2 }]);
+  assert.deepEqual([facile.palier, facile.longueurs], [9, 36], 'séance facile : un seul palier de plus');
+  // Deuxième séance réussie au palier 8 : palier 9, jamais plus même en nageant 60 longueurs.
+  const h2 = [...h, sw('c', '2026-12-09T19:00', 60, { swim: { palier: 8, objectif: 32 } })];
+  assert.deepEqual([nextSwim(h2).palier, nextSwim(h2).longueurs], [9, 36]);
+  // Objectif pas atteint : même palier.
+  const h3 = [...h, sw('c', '2026-12-09T19:00', 28, { swim: { palier: 8, objectif: 32 } })];
+  assert.equal(nextSwim(h3).longueurs, 32);
+  // Programme : 32, 32 (consolidation), puis 36 deux fois, puis 40.
+  const plan = upcoming(h, {}, '2026-12-03', 35, { sports: ['natation'], joursNatation: [3], bassin: 25, objectifNatation: 1500 });
+  assert.deepEqual(plan.filter((p) => p.sport === 'natation').map((p) => p.longueurs), [32, 36, 36, 40, 40]);
+  assert.equal(plan[0].maxPalier, 15);
+  // Bilan : comparé à l'objectif (palier 8), pas aux 41 longueurs faites.
+  const r = afterBilan(h, h[1], {}, '2026-12-03', { sports: ['natation'], joursNatation: [3], bassin: 25, objectifNatation: 1500 });
+  assert.equal(r.verdict, 'garde');
+  assert.match(r.titre, /palier 8 · 32 longueurs/);
+});
+
+test('natation : objectif enregistré avec la séance = palier prévu ce jour-là', async () => {
+  const { swimObjectif } = await import('../public/js/plan.js');
+  const q = { sports: ['natation'], joursNatation: [3], bassin: 25, objectifNatation: 1500 };
+  const h = [{ id: 'a', sport: 'natation', date: '2026-11-25T19:00', swim: { bassinM: 25, longueurs: 30 }, difficulte: 3 }];
+  assert.deepEqual(swimObjectif(h, {}, q, '2026-12-02T19:00'), { objectif: 32, palier: 8 });
 });
