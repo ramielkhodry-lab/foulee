@@ -893,3 +893,7 @@ body.cal-dragging, body.cal-dragging * { -webkit-user-select: none; user-select:
 .cal-ask { margin: 10px 0 0; padding: 12px; background: var(--surface); border-radius: 14px; }
 .cal-ask p { margin: 0 0 10px; font-size: 15px; }
 .cal-ask .row button { min-height: 44px; font-size: 15px; }
+.week-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 6px; }
+.week-head > span { font-size: 13px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+.week-cal { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border-radius: 99px; font-size: 14px; font-weight: 700; background: var(--surface); }
+.week-cal svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
