@@ -98,7 +98,14 @@ function palierAsk(a) {
   const k = esc(a.key);
   if (a.choix) {
     return `<p class="small">
-      <button class="day-link" data-palier="${a.choix === 'maintenir' ? 'ok' : 'maintenir'}|${k}">${a.choix === 'maintenir' ? `Redescendre plutôt au palier ${a.to}` : `Maintenir plutôt le palier ${a.from}`} ›</button></p>`;
+      <button class="day-link" data-palier="${a.choix === 'maintenir' ? 'ok' : 'maintenir'}|${k}">${a.choix === 'maintenir' ? `Redescendre plutôt au palier ${a.to}` : `${a.pause ? 'Garder' : 'Maintenir'} plutôt le palier ${a.from}`} ›</button></p>`;
+  }
+  if (a.pause) {
+    return `<div class="palier-ask">
+    <p><b>${esc(a.why)}</b> depuis ta dernière course : palier baissé à <b>${a.to}</b> (${lvlShort(a.to)}) pour reprendre sans te blesser. Tu peux garder ton objectif si tu te sens prêt.</p>
+    <div class="row"><button data-palier="ok|${k}">OK, palier ${a.to}</button><button class="btn-dark" data-palier="maintenir|${k}">Garder mon objectif (palier ${a.from})</button></div>
+    <p class="muted small" style="margin:6px 0 0">Palier ${a.from} : ${lvlShort(a.from)}.</p>
+  </div>`;
   }
   return `<div class="palier-ask">
     <p>Je préconise de redescendre au <b>palier ${a.to}</b> (${lvlShort(a.to)}) : ${esc(a.why)} à ta dernière course. Si ce n'était pas lié à l'entraînement (malade, autre chose), tu peux garder la séance prévue.</p>
@@ -107,11 +114,25 @@ function palierAsk(a) {
   </div>`;
 }
 
+// Natation après des séances manquées : volume baissé d'office, objectif gardable.
+function swimAsk(a) {
+  if (!a) return '';
+  const k = esc(a.key);
+  if (a.choix) {
+    return `<p class="small"><button class="day-link" data-nage="${a.choix === 'maintenir' ? 'ok' : 'maintenir'}|${k}">${a.choix === 'maintenir' ? `Baisser plutôt à ${a.to} longueurs` : `Garder plutôt ${a.from} longueurs`} ›</button></p>`;
+  }
+  return `<div class="palier-ask natation">
+    <p><b>${esc(a.why)}</b> depuis ta dernière séance (${a.last} longueurs) : objectif baissé à <b>${a.to} longueurs</b> pour reprendre en douceur. Si tu te sens prêt, garde ton objectif.</p>
+    <div class="row"><button class="btn-swim" data-nage="ok|${k}">OK, ${a.to} longueurs</button><button class="btn-dark" data-nage="maintenir|${k}">Garder mon objectif (${a.from})</button></div>
+  </div>`;
+}
+
 const whyTips = (p) => `
   <div class="why-tips ${p.sport}">
     <p>${esc(p.reason)}</p>
     ${p.coachNote ? `<p class="coach-note">${esc(p.coachNote)} <button class="day-link" data-coach>Parler au coach ›</button></p>` : ''}
     ${p.sport === 'course' ? palierAsk(p.ask) : ''}
+    ${p.sport === 'natation' ? swimAsk(p.ask) : ''}
     ${p.tips?.length ? `<p class="tips-head">${p.tipsSource === 'ia' ? 'Conseils de l’IA sur ton dernier bilan' : 'Conseils de ton dernier bilan · règles'}</p><ul>${p.tips.slice(0, 3).map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
   </div>`;
 
@@ -121,11 +142,12 @@ let coachDraft = '';
 let coachView = null; // null = conversation en cours, 'liste', ou id d'une ancienne conversation
 let coachFrom = 'programme'; // écran où revenir
 
-// Accès au coach depuis Programme (seulement si la muscu fait partie du programme).
+// Accès au coach depuis Programme : il règle la course, la natation et la muscu.
+const SPORTS_COACH = ['course', 'natation', 'muscu'];
 function coachEntry(d) {
-  if (!practiced(d, 'muscu')) return '';
+  if (!SPORTS_COACH.some((sp) => practiced(d, sp))) return '';
   const n = coachOf(d.settings).blessures.length;
-  return `<button class="coach-entry" data-coach><span><b>Parler au coach</b><span>${n ? 'Blessure notée : tes séances de muscu en tiennent compte.' : 'Une douleur, un exercice à changer, une zone à renforcer : il adapte tes séances de muscu.'}</span></span><i>›</i></button>`;
+  return `<button class="coach-entry" data-coach><span><b>Parler au coach</b><span>${n ? 'Blessure notée : tes séances de muscu en tiennent compte.' : 'Une question, une reprise, une douleur, un exercice à changer : il conseille et adapte ton programme.'}</span></span><i>›</i></button>`;
 }
 
 // Ce que le code a vraiment appliqué (pas ce que l'IA a dit), refus compris, et Annuler.
@@ -138,17 +160,28 @@ function changesBlock(m, i, undo) {
   </div>`;
 }
 
-// Une ligne sur la course, pour que le coach en parle juste (il n'y touche pas).
-function courseLine(d) {
-  const run = planFor(d, 14).find((p) => p.sport === 'course');
-  return run ? `palier ${run.level}/${run.max} (${LEVELS[run.level - 1].label})` : '';
+// Prochaine course et prochaine natation prévues, pour le coach (contexte et garde-fous).
+function cardioPlan(d) {
+  const plan = planFor(d, 14);
+  const opts = planOptions(d.profile.questionnaire, d.settings);
+  const run = plan.find((p) => p.sport === 'course');
+  const swim = plan.find((p) => p.sport === 'natation');
+  const last = (sp) => d.history.filter((h) => (h.sport || 'course') === sp).map((h) => String(h.date).slice(0, 10)).sort().at(-1) || null;
+  return {
+    course: run ? { date: run.date, level: run.level, max: run.max, label: LEVELS[run.level - 1].label, reason: run.reason, base: run.ask?.from ?? run.level, derniere: last('course') } : null,
+    natation: swim ? { date: swim.date, longueurs: swim.longueurs, bassin: swim.bassin, max: opts.maxLongueurs, reason: swim.reason, base: swim.ask?.from ?? swim.longueurs, derniere: last('natation') } : null,
+  };
 }
 
 // Applique des actions (venues du coach ou d'un bouton) et garde de quoi annuler.
 function applyCoach(d, actions) {
-  const res = applyActions(d.settings, d.profile.questionnaire || {}, actions);
+  const res = applyActions(d.settings, d.profile.questionnaire || {}, actions, cardioPlan(d), localNow());
   const before = snapshot(d.settings);
-  if (res.changed) { d.settings.coach = res.coach; d.settings.muscuChoix = res.muscuChoix; }
+  if (res.changed) {
+    d.settings.coach = res.coach;
+    d.settings.muscuChoix = res.muscuChoix;
+    for (const k of ['palierManuel', 'natationManuel']) { if (res[k]) d.settings[k] = res[k]; else delete d.settings[k]; }
+  }
   return { lignes: res.changed ? res.lignes : [], refus: res.refus, ...(res.changed ? { annuler: before } : {}) };
 }
 
@@ -168,7 +201,7 @@ async function sendCoach(text) {
   scrollChat();
   const d0 = load();
   try {
-    const res = await account.askCoach({ messages: coachMessages(d0.coachChat), contexte: coachContext(d0, courseLine(d0)) });
+    const res = await account.askCoach({ messages: coachMessages(d0.coachChat), contexte: coachContext(d0, cardioPlan(d0), today()) });
     update((d) => {
       const out = applyCoach(d, res.actions);
       pushChat(d, { role: 'coach', text: res.reponse, ...out });
@@ -2150,11 +2183,11 @@ const screens = {
     return `
       ${back}
       <h1>Coach</h1>
-      <p class="muted small" style="margin-top:-6px">Il peut changer tes séances de musculation : retirer, remplacer ou ajouter un exercice, noter une blessure. Chaque changement s'affiche et peut être annulé. La course suit toujours ses règles.</p>
+      <p class="muted small" style="margin-top:-6px">Pose-lui tes questions. Il peut régler ta prochaine course (palier) et ta prochaine natation (longueurs), et changer tes séances de musculation : retirer, remplacer ou ajouter un exercice, noter une blessure. Chaque changement s'affiche et peut être annulé.</p>
       ${tools}
       ${blessures.length ? `<div class="coach-inj"><b>Blessure${blessures.length > 1 ? 's' : ''} notée${blessures.length > 1 ? 's' : ''}</b>${blessures.map((b) => `<span class="chip-inj">${esc(ZONES[b.zone])}${b.cote && b.cote !== 'les deux' ? ` ${esc(b.cote)}` : ''}${b.note ? ` · ${esc(b.note)}` : ''}<button data-coachheal="${esc(b.zone)}" aria-label="C'est guéri">C'est guéri</button></span>`).join('')}<p class="muted small" style="margin:6px 0 0">Aucun exercice qui sollicite ${blessures.length > 1 ? 'ces zones' : 'cette zone'} dans tes séances, tant que tu ne dis pas que c'est guéri.</p></div>` : ''}
       <div class="chat" id="chat">
-        ${chat.length ? chat.map((m, i) => bubble(m, i, chat)).join('') : `<div class="cmsg coach"><p>Dis-moi ce qui se passe : une douleur, un exercice qui ne te va pas, ce que tu veux renforcer. Exemple : « J'ai une tendinite à l'épaule gauche, adapte mes séances et renforce le bas du corps pour la course. »</p></div>`}
+        ${chat.length ? chat.map((m, i) => bubble(m, i, chat)).join('') : `<div class="cmsg coach"><p>Dis-moi ce qui se passe : une reprise après une coupure, une douleur, un exercice qui ne te va pas, ce que tu veux renforcer. Exemple : « Je n'ai pas nagé depuis un mois, je baisse ma prochaine séance ? »</p></div>`}
         ${coachBusy ? '<div class="cmsg coach wait"><p>Le coach réfléchit…</p></div>' : ''}
       </div>
       <form class="chat-in" data-coachform>
@@ -3442,6 +3475,10 @@ document.addEventListener('click', (e) => {
     update((d) => { d.settings.palierManuel = { level: Number(lvl), at: localNow(), ...(test ? { test } : {}) }; });
     palierPick = false;
     render();
+  } else if (ds.nage) {
+    const [choix, key] = ds.nage.split('|');
+    update((d) => { d.settings.natationChoix = { key, choix, at: new Date().toISOString() }; });
+    render();
   } else if (ds.palier) {
     const [choix, key] = ds.palier.split('|');
     update((d) => { d.settings.palierChoix = { key, choix, at: new Date().toISOString() }; });
@@ -4516,7 +4553,7 @@ function placeBulle() {
 }
 function showBulle() {
   const d = load();
-  bulle.hidden = !practiced(d, 'muscu') || ['live', 'muscu', 'coach', 'questionnaire'].includes(current);
+  bulle.hidden = !SPORTS_COACH.some((sp) => practiced(d, sp)) || ['live', 'muscu', 'coach', 'questionnaire'].includes(current);
   if (!bulle.hidden) placeBulle();
 }
 let drag = null;

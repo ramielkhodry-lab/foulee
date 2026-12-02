@@ -82,6 +82,8 @@ export function planOptions(q, settings = {}) {
     joursMuscu: sports.includes('muscu') ? (q?.joursMuscu ?? []) : [],
     palierChoix: settings.palierChoix || null,
     palierManuel: settings.palierManuel || null,
+    natationChoix: settings.natationChoix || null,
+    natationManuel: settings.natationManuel || null,
   };
 }
 
@@ -139,20 +141,65 @@ function keepReplay(h, i, runs) {
   return !ref || h.level >= ref.level;
 }
 
+// --- Reprise après des séances manquées -----------------------------------------
+// Séances prévues d'un sport non faites depuis la dernière (jours habituels de ce sport, hors
+// séances remplacées par une autre activité). Dès 2 manquées, la prochaine séance de ce sport
+// baisse d'office, avec un bouton « Garder mon objectif » ; dès 4, elle baisse davantage.
+// Course : 1 puis 2 paliers de moins que la dernière course.
+// Natation : 80 % puis 65 % des longueurs de la dernière séance.
+// Le compte s'arrête au jour de la séance prévue (opts.today) ; sans opts.today, rien.
+export const PAUSE_SEUILS = [2, 4];
+export const PAUSE_COURSE = [1, 2];
+export const PAUSE_NATATION = [0.8, 0.65];
+const pauseRank = (n) => PAUSE_SEUILS.filter((x) => n >= x).length - 1; // -1 = pas de baisse
+
+export function pauseOf(history, sport, today, jours = []) {
+  if (!today || !jours?.length) return null;
+  const mine = history.filter((h) => (h.sport || 'course') === sport && dateOnly(h.date) < today);
+  const last = mine.sort((a, b) => String(a.date).localeCompare(String(b.date))).at(-1);
+  if (!last) return null;
+  const remplacees = new Set(history.filter((h) => h.sport === 'autre' && h.remplace === sport).map((h) => dateOnly(h.date)));
+  const depuis = dateOnly(last.date);
+  let manquees = 0;
+  for (let d = addDays(depuis, 1); d < today; d = addDays(d, 1)) if (jours.includes(weekday(d)) && !remplacees.has(d)) manquees++;
+  const rank = pauseRank(manquees);
+  return rank < 0 ? null : { manquees, rank, jours: daysBetween(depuis, today), key: `pause:${last.id || depuis}`, depuis };
+}
+const manqueesLabel = (p) => `${p.manquees} séances manquées`;
+
 export function nextRunLevel(history, opts = {}) {
+  const res = runRules(history, opts);
+  if (res.manuel || !opts.today) return res;
+  const max = opts.maxLevel ?? 12;
+  const p = pauseOf(history, 'course', opts.today, opts.joursCourse);
+  const lastLevel = levelRuns(history).at(-1)?.level;
+  if (!p || !lastLevel) return res;
+  const to = Math.max(1, Math.min(max, lastLevel - PAUSE_COURSE[p.rank]));
+  if (to >= res.level) return res;
+  const why = `${manqueesLabel(p)} en course`;
+  const ask = { key: p.key, from: res.level, to, why, pause: p.manquees };
+  const c = opts.palierChoix?.key === ask.key ? opts.palierChoix.choix : null;
+  if (c === 'maintenir') return { ...res, reason: `Tu as choisi de garder le palier ${res.level} malgré ${why}.`, ask: { ...ask, choix: c } };
+  return { ...res, level: to, reason: `Reprise après ${why} : palier ${to}, ${lastLevel - to} de moins que ta dernière course.`, ask: { ...ask, choix: c } };
+}
+
+// Courses à palier connu, dans l'ordre, sans les courses refaites plus bas.
+const levelRuns = (history) => history
+  .map((h) => ((h.sport || 'course') === 'course' && !h.level && runLevel(h) ? { ...h, level: runLevel(h) } : h))
+  .filter((h) => (h.sport || 'course') === 'course' && h.level)
+  .sort((a, b) => String(a.date).localeCompare(String(b.date)))
+  .filter(keepReplay);
+
+function runRules(history, opts = {}) {
   const max = opts.maxLevel ?? 12;
   const start = Math.min(max, opts.startLevel ?? 1);
-  const runs = history
-    .map((h) => ((h.sport || 'course') === 'course' && !h.level && runLevel(h) ? { ...h, level: runLevel(h) } : h))
-    .filter((h) => (h.sport || 'course') === 'course' && h.level)
-    .sort((a, b) => String(a.date).localeCompare(String(b.date)))
-    .filter(keepReplay);
+  const runs = levelRuns(history);
   // Palier choisi par le coureur (Programme, ou après un test) : il vaut pour la prochaine course ;
   // dès qu'une course du programme est faite après ce choix, les règles repartent de celle-ci.
   const m = opts.palierManuel;
   if (m?.level && !runs.some((h) => String(h.date) > String(m.at))) {
     const level = Math.min(max, Math.max(1, m.level));
-    return { level, reason: `Palier ${level} choisi par toi${m.test ? ' après ton test' : ''}. Ensuite, le programme repart de ton bilan.`, manuel: true };
+    return { level, reason: `Palier ${level} choisi ${m.coach ? 'avec le coach' : `par toi${m.test ? ' après ton test' : ''}`}. Ensuite, le programme repart de ton bilan.`, manuel: true };
   }
   if (runs.length === 0) {
     if (start > 1) return { level: start, reason: `${opts.startNote || 'Point de départ'} : ${LEVELS[start - 1].label}.` };
@@ -234,7 +281,30 @@ export function palierDesTests(history, max = LEVELS.length) {
 // - douleur ou difficulté 5 : 2 longueurs de moins ;
 // - difficulté 4, ou essoufflement et fatigue à 4 ou plus : même volume ;
 // - sinon : +2 longueurs.
+// Volume choisi (avec le coach) : settings.natationManuel { longueurs, at }, valable jusqu'à
+// la prochaine séance de natation faite après `at`. Puis reprise après une pause (voir pauseOf).
 export function nextSwim(history, opts = {}) {
+  const cap = opts.maxLongueurs ?? 60;
+  const m = opts.natationManuel;
+  if (m?.longueurs && !history.some((h) => h.sport === 'natation' && String(h.date) > String(m.at))) {
+    const longueurs = Math.min(cap, Math.max(4, Math.round(m.longueurs)));
+    const bassin = history.filter((h) => h.sport === 'natation' && h.swim?.bassinM).at(-1)?.swim.bassinM || opts.bassin || 25;
+    return { longueurs, bassin, reason: `${longueurs} longueurs, choisi avec le coach. Ensuite, le programme repart de ton bilan.`, manuel: true };
+  }
+  const res = swimRules(history, opts);
+  const p = pauseOf(history, 'natation', opts.today, opts.joursNatation);
+  const n = history.filter((h) => h.sport === 'natation' && h.swim?.longueurs).sort((a, b) => String(a.date).localeCompare(String(b.date))).at(-1)?.swim.longueurs;
+  if (!p || !n) return res;
+  const to = Math.min(cap, Math.max(4, Math.round(n * PAUSE_NATATION[p.rank])));
+  if (to >= res.longueurs) return res;
+  const why = `${manqueesLabel(p)} en natation`;
+  const ask = { key: p.key, from: res.longueurs, to, why, pause: p.manquees, last: n };
+  const c = opts.natationChoix?.key === ask.key ? opts.natationChoix.choix : null;
+  if (c === 'maintenir') return { ...res, reason: `Tu as choisi de garder ${res.longueurs} longueurs malgré ${why}.`, ask: { ...ask, choix: c } };
+  return { ...res, longueurs: to, reason: `Reprise après ${why} : ${to} longueurs, environ ${Math.round(PAUSE_NATATION[p.rank] * 100)} % de ta dernière séance (${n}).`, ask: { ...ask, choix: c } };
+}
+
+function swimRules(history, opts = {}) {
   const cap = opts.maxLongueurs ?? 60;
   const swims = history.filter((h) => h.sport === 'natation' && h.swim?.longueurs).sort((a, b) => String(a.date).localeCompare(String(b.date)));
   const last = swims.at(-1);
@@ -337,8 +407,11 @@ export function upcoming(history, settings, from, days = 14, q = null) {
   const notes = Object.fromEntries(moved.map((r) => [r.sport, reportNote(r)]));
   const takeNote = (sport, reason) => { const n = notes[sport]; delete notes[sport]; return n ? `${n} ${reason || ''}`.trim() : reason; };
   const lastRun = history.filter((h) => (h.sport || 'course') === 'course').map((h) => dateOnly(h.date)).sort().at(-1);
-  const run = nextRunLevel(history, opts);
-  const swim = nextSwim(history, opts);
+  // Séances manquées comptées jusqu'au jour de la séance : recalcul à la première du sport.
+  let run = nextRunLevel(history, { ...opts, today: from });
+  let swim = nextSwim(history, { ...opts, today: from });
+  let runDated = false;
+  let swimDated = false;
   const out = [];
   let runPlaced = lastRun || null;
   let level = run.level;
@@ -358,6 +431,10 @@ export function upcoming(history, settings, from, days = 14, q = null) {
       if (runPlaced && daysBetween(runPlaced, date) < 2) {
         out.push({ date, sport: 'repos', reason: 'Course prévue décalée : il faut un jour de repos entre deux courses.' });
       } else {
+        if (!runDated) {
+          runDated = true;
+          if (date !== from) { run = nextRunLevel(history, { ...opts, today: date }); level = run.level; reason = run.reason; }
+        }
         const lvl = LEVELS[level - 1];
         out.push({ date, sport: 'course', level, max: opts.maxLevel, title: lvl.label, steps: levelSteps(level), reason: moveNote(date, 'course', takeNote('course', reason)), ...takeTips('course'), ...movedTag(date, 'course'), ...(run.ask && !out.some((x) => x.sport === 'course') ? { ask: run.ask } : {}) });
         runPlaced = date;
@@ -368,7 +445,11 @@ export function upcoming(history, settings, from, days = 14, q = null) {
         history = sim;
       }
     } else if (isDay('natation', joursNatation, date, wd)) {
-      out.push({ date, sport: 'natation', longueurs: swimLongueurs, bassin: swim.bassin, distance: swimLongueurs * swim.bassin, plan: swimPlan(swimLongueurs, swimFocus), focus: swimFocus, reason: moveNote(date, 'natation', takeNote('natation', swimReason)), ...takeTips('natation'), ...movedTag(date, 'natation') });
+      if (!swimDated) {
+        swimDated = true;
+        if (date !== from) { swim = nextSwim(history, { ...opts, today: date }); swimLongueurs = swim.longueurs; swimReason = swim.reason; }
+      }
+      out.push({ date, sport: 'natation', longueurs: swimLongueurs, bassin: swim.bassin, distance: swimLongueurs * swim.bassin, plan: swimPlan(swimLongueurs, swimFocus), focus: swimFocus, reason: moveNote(date, 'natation', takeNote('natation', swimReason)), ...takeTips('natation'), ...movedTag(date, 'natation'), ...(swim.ask && !out.some((x) => x.sport === 'natation') ? { ask: swim.ask } : {}) });
       swimLongueurs = Math.min(opts.maxLongueurs, swimLongueurs + 2);
       swimReason = 'Prévu si la séance précédente se passe bien. Recalculé après ton bilan.';
     } else if (isDay('muscu', joursMuscu, date, wd)) {

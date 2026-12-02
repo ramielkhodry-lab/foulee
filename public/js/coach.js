@@ -4,12 +4,17 @@
 //
 // Garde-fous : exercices pris dans le catalogue seulement, faisables avec le matériel de la
 // personne, aucun exercice qui sollicite une zone blessée déclarée, 3 ajouts au plus par
-// séance et 8 exercices au plus. La course n'est jamais modifiée : son palier reste décidé
-// par les règles (ou choisi par la personne dans Programme).
+// séance et 8 exercices au plus.
+// Course et natation : le coach peut fixer la prochaine séance (palier, longueurs), comme le
+// ferait la personne dans Programme. Garde-fous : jamais plus d'un palier (ou 2 longueurs)
+// au-dessus de ce que prévoient les règles hors baisse de reprise ; vers le bas, libre.
+// Ce choix vaut pour une séance : le bilan suivant reprend la main.
 //
 // Données (toutes optionnelles, ignorées par les versions précédentes de l'app) :
 // - settings.coach = { blessures: [{ zone, cote, note, depuis }], retires: ['A:3'], ajouts: { A: ['pont-1j'] } }
 // - settings.muscuChoix : même réglage que le menu « même muscle » de l'app ;
+// - settings.palierManuel { level, at, coach: true } (même champ que « Changer de palier ») ;
+// - settings.natationManuel { longueurs, at } ;
 // - coachChat (à la racine des données) : les derniers messages, avec de quoi annuler.
 
 import { LIEUX, SEANCES, ZONES, AJOUT_SLOT, byId, alternatives, faisables, seanceExercises, zonesOf, zonesBloquees } from './muscu.js';
@@ -49,9 +54,24 @@ function seancesNow(settings, q, coach, choix) {
   return out;
 }
 
-// Ce que l'IA reçoit : le profil utile, les séances actuelles et le catalogue autorisé.
-// course : une ligne sur la course (palier), juste pour que le coach en parle juste.
-export function coachContext(d, course = '') {
+// Lignes course et natation pour l'IA : prochaine séance, pourquoi, dernière séance faite.
+const ilYa = (date, today) => {
+  if (!date || !today) return '';
+  const n = Math.round((new Date(`${today}T12:00:00`) - new Date(`${date}T12:00:00`)) / 86400000);
+  return ` ; dernière séance faite il y a ${n} jour${n > 1 ? 's' : ''} (${date})`;
+};
+export function cardioLines(plan = {}, today = null) {
+  const out = [];
+  const c = plan.course;
+  if (c) out.push(`Course : prochaine séance le ${c.date}, palier ${c.level}/${c.max} (${c.label}). Raison : ${c.reason}${ilYa(c.derniere, today)}. Paliers autorisés : 1 à ${Math.min(c.max, Math.max(c.level, c.base) + 1)}.`);
+  const n = plan.natation;
+  if (n) out.push(`Natation : prochaine séance le ${n.date}, ${n.longueurs} longueurs de ${n.bassin} m (${n.longueurs * n.bassin} m). Raison : ${n.reason}${ilYa(n.derniere, today)}. Longueurs autorisées : 4 à ${Math.min(n.max, Math.max(n.longueurs, n.base) + 2)}.`);
+  return out;
+}
+
+// Ce que l'IA reçoit : le profil utile, la prochaine course et natation, les séances de
+// muscu actuelles et le catalogue autorisé.
+export function coachContext(d, plan = {}, today = null) {
   const q = d.profile?.questionnaire || {};
   const settings = d.settings || {};
   const coach = coachOf(settings);
@@ -61,7 +81,7 @@ export function coachContext(d, course = '') {
   const lignes = [
     sports.length && `Sports pratiqués : ${sports.join(', ')}`,
     `Lieu de musculation : ${LIEUX[lieu].label}${(settings.materiel || []).length ? `, avec aussi : ${settings.materiel.join(', ')}` : ''}`,
-    course && `Course : ${course} (décidé par les règles de l'app, le coach n'y touche pas)`,
+    ...cardioLines(typeof plan === 'object' && plan ? plan : {}, today),
     `Blessures notées : ${coach.blessures.length ? coach.blessures.map(blessureLabel).join(' ; ') : 'aucune'}`,
     'Séances de musculation actuelles :',
     ...Object.entries(seances).map(([s, list]) => `- Séance ${s} (${SEANCES[s].titre}) : ${list.map(({ ex }) => `${ex.id} = ${ex.nom.split(' (')[0]} [${ex.muscle}]`).join(' ; ') || 'vide'}`),
@@ -88,8 +108,12 @@ const targets = (seance, q) => {
 
 // Applique les actions proposées par l'IA sur une copie des réglages.
 // Retour : nouveaux settings.coach et settings.muscuChoix, lignes de résumé, refus expliqués.
-export function applyActions(settings, q, actions) {
+export function applyActions(settings, q, actions, plan = {}, quand = null) {
   const coach = structuredClone(coachOf(settings));
+  let palierManuel = settings.palierManuel ? { ...settings.palierManuel } : null;
+  let natationManuel = settings.natationManuel ? { ...settings.natationManuel } : null;
+  const cardioLignes = [];
+  const at = quand || new Date().toLocaleString('sv-SE').replace(' ', 'T');
   const choix = { ...(settings.muscuChoix || {}) };
   const lieu = lieuOf(q);
   const extra = settings.materiel;
@@ -162,6 +186,30 @@ export function applyActions(settings, q, actions) {
         }
         coach.ajouts[s] = [...(coach.ajouts[s] || []), a.exo];
       }
+    } else if (type === 'course') {
+      const c = plan?.course;
+      const lvl = Math.round(Number(a.palier));
+      if (!c) { refus.push("Pas de course prévue dans ton programme : rien à régler."); continue; }
+      const top = Math.min(c.max, Math.max(c.level, c.base) + 1);
+      if (!Number.isFinite(lvl) || lvl < 1 || lvl > top) { refus.push(`Pas de palier ${clip(a.palier, 6)} : je peux régler ta prochaine course entre le palier 1 et le palier ${top}.`); continue; }
+      if (lvl === c.level) { refus.push(`Ta prochaine course est déjà au palier ${lvl}.`); continue; }
+      palierManuel = { level: lvl, at, coach: true };
+      cardioLignes.push(`Prochaine course : palier ${c.level} → ${lvl}. Ensuite, le programme repart de ton bilan.`);
+    } else if (type === 'natation') {
+      const n = plan?.natation;
+      const lg = Math.round(Number(a.longueurs));
+      if (!n) { refus.push("Pas de natation prévue dans ton programme : rien à régler."); continue; }
+      const top = Math.min(n.max, Math.max(n.longueurs, n.base) + 2);
+      if (!Number.isFinite(lg) || lg < 4 || lg > top) { refus.push(`Pas de séance à ${clip(a.longueurs, 6)} longueurs : je peux régler ta prochaine natation entre 4 et ${top} longueurs.`); continue; }
+      if (lg === n.longueurs) { refus.push(`Ta prochaine natation est déjà à ${lg} longueurs.`); continue; }
+      natationManuel = { longueurs: lg, at };
+      cardioLignes.push(`Prochaine natation : ${n.longueurs} → ${lg} longueurs (${lg * n.bassin} m). Ensuite, le programme repart de ton bilan.`);
+    } else if (type === 'auto') {
+      const sp = a.sport === 'natation' ? 'natation' : a.sport === 'course' ? 'course' : null;
+      if (!sp) { refus.push('Retour au calcul automatique : sport inconnu.'); continue; }
+      if (sp === 'course' ? !palierManuel : !natationManuel) { refus.push(`Ta ${sp} suit déjà le calcul automatique.`); continue; }
+      if (sp === 'course') palierManuel = null; else natationManuel = null;
+      cardioLignes.push(`${sp === 'course' ? 'Course' : 'Natation'} : retour au calcul automatique du programme.`);
     } else if (type === 'reinitialiser') {
       coach.retires = [];
       coach.ajouts = {};
@@ -172,7 +220,7 @@ export function applyActions(settings, q, actions) {
 
   // Résumé = différence réelle entre les séances avant et après, pas ce que l'IA a dit.
   const after = now();
-  const lignes = [...blessuresLignes];
+  const lignes = [...blessuresLignes, ...cardioLignes];
   for (const s of cycleOf(q)) {
     const ids = (l) => l.map((o) => o.ex.id);
     const moins = ids(before[s]).filter((id) => !ids(after[s]).includes(id));
@@ -181,18 +229,20 @@ export function applyActions(settings, q, actions) {
     const parts = [...moins.map((id) => `− ${nomOf(id)}`), ...plus.map((id) => `+ ${nomOf(id)}`)];
     lignes.push(`${SEANCES[s].titre} : ${parts.join(', ')}`);
   }
-  const changed = JSON.stringify(coach) !== JSON.stringify(coachOf(settings)) || JSON.stringify(choix) !== JSON.stringify(settings.muscuChoix || {});
-  return { coach, muscuChoix: choix, lignes, refus, changed };
+  const changed = JSON.stringify(coach) !== JSON.stringify(coachOf(settings)) || JSON.stringify(choix) !== JSON.stringify(settings.muscuChoix || {})
+    || JSON.stringify(palierManuel) !== JSON.stringify(settings.palierManuel || null) || JSON.stringify(natationManuel) !== JSON.stringify(settings.natationManuel || null);
+  return { coach, muscuChoix: choix, palierManuel, natationManuel, lignes, refus, changed };
 }
 
 // Ce qu'il faut garder pour annuler : l'état des deux réglages avant le changement.
-export const snapshot = (settings) => ({
-  coach: settings.coach === undefined ? null : structuredClone(settings.coach),
-  muscuChoix: settings.muscuChoix === undefined ? null : structuredClone(settings.muscuChoix),
-});
+// (Les anciens messages n'ont que coach et muscuChoix : une clé absente n'est pas touchée.)
+const SNAP_KEYS = ['coach', 'muscuChoix', 'palierManuel', 'natationManuel'];
+export const snapshot = (settings) => Object.fromEntries(SNAP_KEYS.map((k) => [k, settings[k] === undefined ? null : structuredClone(settings[k])]));
 export function restore(settings, snap) {
-  if (snap.coach === null) delete settings.coach; else settings.coach = structuredClone(snap.coach);
-  if (snap.muscuChoix === null) delete settings.muscuChoix; else settings.muscuChoix = structuredClone(snap.muscuChoix);
+  for (const k of SNAP_KEYS) {
+    if (!(k in snap)) continue;
+    if (snap[k] === null) delete settings[k]; else settings[k] = structuredClone(snap[k]);
+  }
 }
 
 // Le dernier changement encore annulable (on n'annule que le plus récent, pour ne jamais
