@@ -116,3 +116,19 @@ test('Coach : contexte avec course, natation, dernière séance et limites ; ser
   assert.deepEqual(r.actions, [{ type: 'natation', longueurs: 20 }, { type: 'auto', sport: 'course' }]);
   assert.match(SYSTEM, /Ne réponds jamais seulement « c'est géré par l'app »/);
 });
+
+// --- Séance déplacée : jamais comptée manquée -------------------------------------
+test('Pause : une course déplacée ne compte pas manquée à son jour d’origine', () => {
+  const h = [run('r1', '2026-11-27T08:00', 5)]; // vendredi
+  const dec = [{ sport: 'course', from: '2026-12-04', to: '2026-12-05', at: 1 }]; // ven 4 → sam 5
+  // Samedi 5 : lundi 30 manqué (1), vendredi 4 déplacé (0).
+  assert.equal(pauseOf(h, 'course', '2026-12-05', [1, 5])?.manquees, 2); // sans le décalage : vendredi compté
+  assert.equal(pauseOf(h, 'course', '2026-12-05', [1, 5], dec), null);
+  // Lundi 7 sans avoir couru samedi : c'est le samedi qui compte, pas le vendredi.
+  assert.equal(pauseOf(h, 'course', '2026-12-07', [1, 5], dec).manquees, 2);
+  // Dans le programme : la course de samedi garde son palier, sans question de reprise.
+  const p = first(h, { decalages: dec }, '2026-12-02', 'course');
+  assert.equal(p.date, '2026-12-05');
+  assert.equal(p.ask, undefined);
+  assert.equal(p.level, first(h, {}, '2026-12-02', 'course').level);
+});

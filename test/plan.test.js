@@ -252,3 +252,60 @@ test('baisse de palier : proposée, maintenue ou acceptée selon la réponse', (
   assert.equal(courses[0].ask.choix, 'maintenir');
   assert.equal(courses[1].ask, undefined);
 });
+
+// --- Glisser une séance dans le calendrier (dropMove) ------------------------------
+import { dropMove } from '../public/js/plan.js';
+const Q_R3 = { sports: ['course', 'natation', 'muscu'], joursCourse: [1, 5], joursNatation: [3], joursMuscu: [2, 6], lieu: 'halteres' };
+
+test('glisser la muscu du samedi sur la course du vendredi : les deux s’échangent', () => {
+  const from = '2026-12-02'; // mercredi
+  const base = upcoming([], {}, from, 14, Q_R3);
+  const sam = base.find((p) => p.date === '2026-12-05');
+  assert.equal(sam.sport, 'muscu');
+  const r = dropMove([], {}, from, Q_R3, sam, '2026-12-04');
+  assert.equal(r.error, undefined);
+  assert.equal(r.other.sport, 'course');
+  const plan = upcoming([], { decalages: r.decalages }, from, 14, Q_R3);
+  const ven = plan.find((p) => p.date === '2026-12-04');
+  const sam2 = plan.find((p) => p.date === '2026-12-05');
+  assert.equal(ven.sport, 'muscu');
+  assert.deepEqual(ven.moved, { from: '2026-12-05' });
+  assert.equal(sam2.sport, 'course');
+  assert.deepEqual(sam2.moved, { from: '2026-12-04' });
+  for (const sp of ['course', 'natation', 'muscu']) assert.equal(plan.filter((p) => p.sport === sp).length, base.filter((p) => p.sport === sp).length, sp);
+  // Re-glisser la course sur le vendredi : tout revient comme avant.
+  const back = dropMove([], { decalages: r.decalages }, from, Q_R3, sam2, '2026-12-04');
+  assert.deepEqual(back.decalages, []);
+});
+
+test('glisser sur un jour libre ; refusé si deux courses se suivent ou jour passé', () => {
+  const from = '2026-12-02';
+  const base = upcoming([], {}, from, 14, Q_R3);
+  const ven = base.find((p) => p.date === '2026-12-04');
+  const jeu = dropMove([], {}, from, Q_R3, ven, '2026-12-03');
+  assert.deepEqual(jeu.decalages.map((m) => [m.sport, m.from, m.to]), [['course', '2026-12-04', '2026-12-03']]);
+  assert.equal(upcoming([], { decalages: jeu.decalages }, from, 14, Q_R3).find((p) => p.date === '2026-12-04').sport, 'repos');
+  // Course du vendredi le dimanche : collée à celle du lundi.
+  assert.match(dropMove([], {}, from, Q_R3, ven, '2026-12-06').error, /jour de repos/);
+  assert.match(dropMove([], {}, from, Q_R3, ven, '2026-12-01').error, /passé/);
+  // Jour déjà fait : refusé.
+  const fait = [{ sport: 'natation', date: '2026-12-02T10:00', swim: { longueurs: 20 } }];
+  const v2 = upcoming(fait, {}, from, 14, Q_R3).find((p) => p.date === '2026-12-04');
+  assert.match(dropMove(fait, {}, from, Q_R3, v2, '2026-12-02').error, /déjà une séance faite/);
+});
+
+test('deux séances le même jour : la muscu du samedi ajoutée au vendredi, la course reste', () => {
+  const from = '2026-12-02';
+  const sam = upcoming([], {}, from, 14, Q_R3).find((p) => p.date === '2026-12-05');
+  const r = dropMove([], {}, from, Q_R3, sam, '2026-12-04', 'ajout');
+  assert.equal(r.error, undefined);
+  assert.equal(r.other, null);
+  const plan = upcoming([], { decalages: r.decalages }, from, 14, Q_R3);
+  assert.deepEqual(plan.filter((p) => p.date === '2026-12-04').map((p) => p.sport).sort(), ['course', 'muscu']);
+  assert.equal(plan.find((p) => p.date === '2026-12-05').sport, 'repos');
+  // Une 3e séance d'un sport déjà là : refusé.
+  const ven = plan.find((p) => p.date === '2026-12-04' && p.sport === 'course');
+  assert.match(dropMove([], { decalages: r.decalages }, from, Q_R3, ven, '2026-12-04').error ?? 'même jour', /même jour|déjà/);
+  // Sans décalage : toujours une seule séance par jour.
+  assert.ok(upcoming([], {}, from, 84, Q_R3).every((p, i, a) => !a.some((x, j) => j !== i && x.date === p.date)));
+});
