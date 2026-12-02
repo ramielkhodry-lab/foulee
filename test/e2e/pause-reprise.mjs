@@ -71,13 +71,13 @@ for (const [name, dev] of Object.entries(devices)) {
   const t1 = await hero.textContent();
   check(name, /24\s*longueurs/.test(t1), 'natation pas baissée à 24');
   check(name, /3 séances manquées en natation/.test(t1), 'raison absente');
-  check(name, /Garder mon objectif \(32\)/.test(t1), 'bouton Garder absent');
+  check(name, /Garder mon objectif \(28\)/.test(t1), 'bouton Garder absent');
   await page.evaluate(() => document.querySelector('.day-card.natation .palier-ask').scrollIntoView({ block: 'center' }));
   await page.screenshot({ path: `${out}/${name}-1-natation-baissee.png` });
   await page.click('[data-nage^="maintenir|"]');
   await page.waitForTimeout(150);
   const t2 = await page.locator('.day-card.natation').textContent();
-  check(name, /32\s*longueurs/.test(t2) && /Baisser plutôt à 24 longueurs/.test(t2), 'Garder mon objectif sans effet');
+  check(name, /28\s*longueurs/.test(t2) && /Baisser plutôt à 24 longueurs/.test(t2), 'Garder mon objectif sans effet');
   await page.evaluate(() => document.querySelector('.day-card.natation .why-tips').scrollIntoView({ block: 'center' }));
   await page.screenshot({ path: `${out}/${name}-2-objectif-garde.png` });
   await page.click('[data-nage^="ok|"]');
@@ -97,7 +97,7 @@ for (const [name, dev] of Object.entries(devices)) {
   await page.waitForTimeout(200);
   const t3 = await page.textContent('#app');
   check(name, /Prochaine natation : 24 → 20 longueurs \(500 m\)/.test(t3), 'changement natation absent');
-  check(name, /Longueurs autorisées : 4 à 34/.test(sent[0]?.contexte || ''), `contexte : ${(sent[0]?.contexte || '').slice(0, 400)}`);
+  check(name, /Longueurs autorisées : 4 à 32/.test(sent[0]?.contexte || ''), `contexte : ${(sent[0]?.contexte || '').slice(0, 400)}`);
   check(name, /il y a 28 jours/.test(sent[0]?.contexte || ''), 'dernière séance absente du contexte');
   await page.$eval('.cchanges', (el) => el.scrollIntoView({ block: 'end' }));
   await page.screenshot({ path: `${out}/${name}-3-coach.png` });

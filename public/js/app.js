@@ -17,7 +17,7 @@ import { drawCard, canvasBlob, fileName } from './share.js';
 import { testSession, isTest } from './test-seance.js';
 import { courseLibreSession, courseLibreCfg, isCourseLibre, BORNES as CL_BORNES } from './course-libre.js';
 import { libreSession, isLibre, libreState, libreAction, libreRallonge, libreDone, libreBlocs, libreResume, enCourse, GPS_FLOU, libreSegments, courseSegments, segmentTotals, libreFinir, testCfg, blocLabel } from './libre.js';
-import { upcoming, moveOptions, dropMove, planOptions, nextRunLevel, runLevel, afterBilan, palierDesTests, HORIZON, GOALS_RUN, START_RUN, GOALS_SWIM, START_SWIM, LEVELS } from './plan.js';
+import { upcoming, moveOptions, dropMove, planOptions, nextRunLevel, runLevel, afterBilan, swimObjectif, palierDesTests, HORIZON, GOALS_RUN, START_RUN, GOALS_SWIM, START_SWIM, LEVELS } from './plan.js';
 
 const app = document.getElementById('app');
 const audio = document.getElementById('player');
@@ -169,7 +169,7 @@ function cardioPlan(d) {
   const last = (sp) => d.history.filter((h) => (h.sport || 'course') === sp).map((h) => String(h.date).slice(0, 10)).sort().at(-1) || null;
   return {
     course: run ? { date: run.date, level: run.level, max: run.max, label: LEVELS[run.level - 1].label, reason: run.reason, base: run.ask?.from ?? run.level, derniere: last('course') } : null,
-    natation: swim ? { date: swim.date, longueurs: swim.longueurs, bassin: swim.bassin, max: opts.maxLongueurs, reason: swim.reason, base: swim.ask?.from ?? swim.longueurs, derniere: last('natation') } : null,
+    natation: swim ? { date: swim.date, longueurs: swim.longueurs, palier: swim.palier, maxPalier: swim.maxPalier, bassin: swim.bassin, max: opts.maxLongueurs, reason: swim.reason, base: swim.ask?.from ?? swim.longueurs, derniere: last('natation') } : null,
   };
 }
 
@@ -221,7 +221,7 @@ function todayHero(p) {
   if (p.sport === 'natation') {
     return `
       <section class="hero natation">
-        <p class="eyebrow">${when} · natation</p>
+        <p class="eyebrow">${when} · natation · palier ${p.palier}/${p.maxPalier}</p>
         <p class="hero-num">${p.longueurs}<small>longueurs</small></p>
         <p class="hero-sub">${p.distance} m en bassin de ${p.bassin} m</p>
         <ol class="hero-steps">${p.plan.map((l) => `<li>${esc(l)}</li>`).join('')}</ol>
@@ -264,7 +264,7 @@ function planRow(p, showNow = false) {
     return `<div class="li">${icon('repos')}<div class="li-main"><b>${shortDate(p.date)} · repos</b><span>${esc(p.reason)}</span></div></div>`;
   }
   const main = p.sport === 'natation'
-    ? `<b>${shortDate(p.date)}</b><span>${p.longueurs} longueurs · ${p.distance} m</span>`
+    ? `<b>${shortDate(p.date)} <em>palier ${p.palier}/${p.maxPalier}</em></b><span>${p.longueurs} longueurs · ${p.distance} m</span>`
     : p.sport === 'muscu'
       ? `<b>${shortDate(p.date)} <em>${esc(p.title)}</em></b><span>${esc(p.exercices.map((x) => x.nom.split(' (')[0]).join(', '))}</span>`
       : `<b>${shortDate(p.date)} <em>palier ${p.level}/${p.max}</em></b><span>${esc(p.title)}</span>`;
@@ -1069,9 +1069,9 @@ function sessionCard(p) {
         <div class="stripes" aria-hidden="true"></div>
         <p class="day-kicker">${kicker}</p>
         <h2 class="day-title">Natation</h2>
-        <p class="day-sub">${p.longueurs} longueurs · ${p.distance} m</p>
+        <p class="day-sub">Palier ${p.palier}/${p.maxPalier} · ${p.longueurs} longueurs</p>
         <ul class="day-facts">
-          ${fact('temps', `Bassin de ${p.bassin} m`)}
+          ${fact('temps', `${p.distance} m en bassin de ${p.bassin} m`)}
           ${fact('effort', 'Crawl, brasse et dos en alternance')}
           ${fact('niveau', p.focus === 'respiration' ? '4 longueurs pour travailler ta respiration' : 'Pauses de 30 s entre les blocs')}
         </ul>
@@ -3121,7 +3121,7 @@ const screens = {
       const errs = questionnaireErrors(q, d);
       const answers = errs ? null : cleanAnswers(q, d);
       const preview = answers ? upcoming(d.history, d.settings, today(), 14, answers).filter((p) => p.sport !== 'repos').slice(0, 5) : [];
-      const what = (p) => (p.sport === 'course' ? `Course · palier ${p.level}/${p.max}, ${esc(p.title)}` : p.sport === 'natation' ? `Natation · ${p.longueurs} longueurs, ${p.distance} m` : `Musculation · ${esc(p.title)}`);
+      const what = (p) => (p.sport === 'course' ? `Course · palier ${p.level}/${p.max}, ${esc(p.title)}` : p.sport === 'natation' ? `Natation · palier ${p.palier}/${p.maxPalier}, ${p.longueurs} longueurs, ${p.distance} m` : `Musculation · ${esc(p.title)}`);
       body = answers ? `
         <ul class="q-summary">${answersSummary(answers).map(([sp, t]) => `<li class="${sp}">${esc(t)}</li>`).join('')}</ul>
         <section class="q-preview">
@@ -3848,6 +3848,8 @@ document.addEventListener('click', (e) => {
       bilan.swim.bassinM = p.bassin;
       bilan.swim.longueurs = p.longueurs;
       bilan.swim.longueursSource = 'plan';
+      bilan.swim.objectif = p.longueurs;
+      bilan.swim.palier = p.palier;
       bilan.swim.nages = ['crawl', 'brasse', 'dos'].filter((n) => p.plan.some((l) => l.includes(n)));
     } else if (p?.sport === 'muscu') {
       Object.assign(bilan, muscuLog(p));
@@ -3874,7 +3876,11 @@ document.addEventListener('click', (e) => {
     }
     if (bilan.sport === 'autre' && (!bilan.activite || !bilan.elapsedSec)) { alert('Indique l’activité et sa durée.'); return; }
     const entry = bilan;
-    update((d) => { d.history.push(entry); });
+    update((d) => {
+      // Natation : palier visé ce jour-là, gardé avec la séance (la règle des paliers s'en sert).
+      if (entry.sport === 'natation' && entry.swim && !entry.swim.palier) Object.assign(entry.swim, swimObjectif(d.history, d.settings, d.profile.questionnaire, entry.date));
+      d.history.push(entry);
+    });
     if (entry.sport === 'muscu' && entry.source === 'guidee') { try { localStorage.removeItem(MUSCU_KEY); } catch {} }
     if (entry.sport !== 'autre') progSport = entry.sport; // Progression s'ouvre sur le sport qu'on vient de noter
     bilan = null;

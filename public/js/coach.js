@@ -6,7 +6,7 @@
 // personne, aucun exercice qui sollicite une zone blessée déclarée, 3 ajouts au plus par
 // séance et 8 exercices au plus.
 // Course et natation : le coach peut fixer la prochaine séance (palier, longueurs), comme le
-// ferait la personne dans Programme. Garde-fous : jamais plus d'un palier (ou 2 longueurs)
+// ferait la personne dans Programme. Garde-fous : jamais plus d'un palier (natation : 100 m)
 // au-dessus de ce que prévoient les règles hors baisse de reprise ; vers le bas, libre.
 // Ce choix vaut pour une séance : le bilan suivant reprend la main.
 //
@@ -60,12 +60,14 @@ const ilYa = (date, today) => {
   const n = Math.round((new Date(`${today}T12:00:00`) - new Date(`${date}T12:00:00`)) / 86400000);
   return ` ; dernière séance faite il y a ${n} jour${n > 1 ? 's' : ''} (${date})`;
 };
+// Natation : au plus un palier (100 m) au-dessus de ce que prévoient les règles.
+const swimTop = (n) => Math.min(n.max, Math.max(n.longueurs, n.base) + Math.max(1, Math.round(100 / (n.bassin || 25))));
 export function cardioLines(plan = {}, today = null) {
   const out = [];
   const c = plan.course;
   if (c) out.push(`Course : prochaine séance le ${c.date}, palier ${c.level}/${c.max} (${c.label}). Raison : ${c.reason}${ilYa(c.derniere, today)}. Paliers autorisés : 1 à ${Math.min(c.max, Math.max(c.level, c.base) + 1)}.`);
   const n = plan.natation;
-  if (n) out.push(`Natation : prochaine séance le ${n.date}, ${n.longueurs} longueurs de ${n.bassin} m (${n.longueurs * n.bassin} m). Raison : ${n.reason}${ilYa(n.derniere, today)}. Longueurs autorisées : 4 à ${Math.min(n.max, Math.max(n.longueurs, n.base) + 2)}.`);
+  if (n) out.push(`Natation : prochaine séance le ${n.date}, ${n.palier ? `palier ${n.palier}/${n.maxPalier} (un palier = 100 m), ` : ''}${n.longueurs} longueurs de ${n.bassin} m (${n.longueurs * n.bassin} m). Raison : ${n.reason}${ilYa(n.derniere, today)}. Longueurs autorisées : 4 à ${swimTop(n)}.`);
   return out;
 }
 
@@ -199,7 +201,7 @@ export function applyActions(settings, q, actions, plan = {}, quand = null) {
       const n = plan?.natation;
       const lg = Math.round(Number(a.longueurs));
       if (!n) { refus.push("Pas de natation prévue dans ton programme : rien à régler."); continue; }
-      const top = Math.min(n.max, Math.max(n.longueurs, n.base) + 2);
+      const top = swimTop(n);
       if (!Number.isFinite(lg) || lg < 4 || lg > top) { refus.push(`Pas de séance à ${clip(a.longueurs, 6)} longueurs : je peux régler ta prochaine natation entre 4 et ${top} longueurs.`); continue; }
       if (lg === n.longueurs) { refus.push(`Ta prochaine natation est déjà à ${lg} longueurs.`); continue; }
       natationManuel = { longueurs: lg, at };
