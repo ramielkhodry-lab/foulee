@@ -2429,6 +2429,7 @@ const screens = {
       ${resumable ? resumeAlert(resumable) : ''}
       ${muscuResumeAlert()}
       ${d.profile.questionnaire ? '' : questionnaireBanner()}
+      <div class="week-head"><span>Ta semaine</span><button class="week-cal" data-opencal aria-label="Ouvrir le calendrier"><svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="16.5" rx="2"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg>Calendrier</button></div>
       ${weekStrip(d.history, plan, selDay)}
       ${dayPanel(d.history, plan, selDay)}
       ${iaAlert(d.history)}
@@ -2436,6 +2437,15 @@ const screens = {
       ${indicators(d.history)}
       ${last ? `<h3>Dernière séance</h3><div class="list">${historyRow(last)}</div>` : ''}
       ${installNotice()}`;
+  },
+
+  // Calendrier en grand, ouvert depuis la semaine de l'Accueil : semaine ou mois, séances à glisser.
+  calendrier() {
+    const d = load();
+    return `
+      <button class="day-link" data-tab="accueil" style="margin:0 0 8px;padding:0">‹ Accueil</button>
+      <h1>Calendrier</h1>
+      ${calendarSection(d, planFor(d))}`;
   },
 
   programme() {
@@ -3191,7 +3201,7 @@ function placeWeek() {
 }
 
 // Onglet allumé pour chaque écran.
-const TAB_OF = { coach: 'programme', testfin: 'demarrer', prepare: 'demarrer', mprep: 'demarrer', questionnaire: 'profil', edit: 'programme', live: 'demarrer', muscu: 'demarrer', bilan: 'progression', saisie: 'progression', suite: 'programme', compte: 'profil' };
+const TAB_OF = { calendrier: 'accueil', coach: 'programme', testfin: 'demarrer', prepare: 'demarrer', mprep: 'demarrer', questionnaire: 'profil', edit: 'programme', live: 'demarrer', muscu: 'demarrer', bilan: 'progression', saisie: 'progression', suite: 'programme', compte: 'profil' };
 
 function render() {
   if (live) live.gpsHtml = null; // l'écran est redessiné : le message GPS aussi
@@ -4773,7 +4783,7 @@ function placeBulle() {
 }
 function showBulle() {
   const d = load();
-  bulle.hidden = !SPORTS_COACH.some((sp) => practiced(d, sp)) || ['live', 'muscu', 'coach', 'questionnaire'].includes(current);
+  bulle.hidden = !SPORTS_COACH.some((sp) => practiced(d, sp)) || ['live', 'muscu', 'coach', 'questionnaire', 'calendrier'].includes(current);
   if (!bulle.hidden) placeBulle();
 }
 let drag = null;
@@ -4817,6 +4827,7 @@ document.addEventListener('click', (e) => {
   const t = e.target.closest('button');
   if (!t) return;
   const ds = t.dataset;
+  if ('opencal' in ds) { calPick = null; calMsg = null; go('calendrier'); return; }
   if ('coach' in ds) { openCoach(); return; }
   if ('coachback' in ds) { coachView = null; go(coachFrom); return; }
   if ('coachlist' in ds) { coachView = 'liste'; render(); window.scrollTo(0, 0); return; }

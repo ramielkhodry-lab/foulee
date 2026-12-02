@@ -112,6 +112,15 @@ for (const [name, dev] of [['iphone', devices['iPhone 13']], ['android', devices
   // Accueil : le calendrier de l'accueil est toujours là et suit le déplacement.
   await page.click('[data-tab="accueil"]');
   if (!(await page.locator('#week').count())) errors.push(`${name} calendrier de l'accueil disparu`);
+  // Bouton « Calendrier » sur la semaine de l'Accueil : le calendrier en grand.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: `${out}/${name}-7-accueil-bouton.png` });
+  await page.click('[data-opencal]');
+  await page.waitForSelector('#cal');
+  if (!(await page.locator('#cal [data-calitem]').count())) errors.push(`${name} calendrier vide`);
+  await page.screenshot({ path: `${out}/${name}-8-calendrier-plein-ecran.png` });
+  await page.click('[data-tab="accueil"]');
+  if (!(await page.locator('#week').count())) errors.push(`${name} retour accueil`);
   await ctx.close();
 }
 await browser.close();
