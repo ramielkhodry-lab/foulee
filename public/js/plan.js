@@ -84,6 +84,7 @@ export function planOptions(q, settings = {}) {
     palierManuel: settings.palierManuel || null,
     natationChoix: settings.natationChoix || null,
     natationManuel: settings.natationManuel || null,
+    decalages: settings.decalages || [],
   };
 }
 
@@ -153,15 +154,23 @@ export const PAUSE_COURSE = [1, 2];
 export const PAUSE_NATATION = [0.8, 0.65];
 const pauseRank = (n) => PAUSE_SEUILS.filter((x) => n >= x).length - 1; // -1 = pas de baisse
 
-export function pauseOf(history, sport, today, jours = []) {
+// Séance déplacée (settings.decalages) : son jour d'origine ne compte pas ; seul son nouveau
+// jour compte, s'il est passé sans qu'elle soit faite.
+export function pauseOf(history, sport, today, jours = [], decalages = []) {
   if (!today || !jours?.length) return null;
   const mine = history.filter((h) => (h.sport || 'course') === sport && dateOnly(h.date) < today);
   const last = mine.sort((a, b) => String(a.date).localeCompare(String(b.date))).at(-1);
   if (!last) return null;
   const remplacees = new Set(history.filter((h) => h.sport === 'autre' && h.remplace === sport).map((h) => dateOnly(h.date)));
   const depuis = dateOnly(last.date);
+  const moves = uniqueMoves(decalages).filter((m) => m.sport === sport);
+  const sortis = new Set(moves.map((m) => m.from));
+  const prevus = new Set(moves.map((m) => m.to));
   let manquees = 0;
-  for (let d = addDays(depuis, 1); d < today; d = addDays(d, 1)) if (jours.includes(weekday(d)) && !remplacees.has(d)) manquees++;
+  for (let d = addDays(depuis, 1); d < today; d = addDays(d, 1)) {
+    const prevu = (jours.includes(weekday(d)) && !sortis.has(d)) || prevus.has(d);
+    if (prevu && !remplacees.has(d)) manquees++;
+  }
   const rank = pauseRank(manquees);
   return rank < 0 ? null : { manquees, rank, jours: daysBetween(depuis, today), key: `pause:${last.id || depuis}`, depuis };
 }
@@ -171,7 +180,7 @@ export function nextRunLevel(history, opts = {}) {
   const res = runRules(history, opts);
   if (res.manuel || !opts.today) return res;
   const max = opts.maxLevel ?? 12;
-  const p = pauseOf(history, 'course', opts.today, opts.joursCourse);
+  const p = pauseOf(history, 'course', opts.today, opts.joursCourse, opts.decalages);
   const lastLevel = levelRuns(history).at(-1)?.level;
   if (!p || !lastLevel) return res;
   const to = Math.max(1, Math.min(max, lastLevel - PAUSE_COURSE[p.rank]));
@@ -292,7 +301,7 @@ export function nextSwim(history, opts = {}) {
     return { longueurs, bassin, reason: `${longueurs} longueurs, choisi avec le coach. Ensuite, le programme repart de ton bilan.`, manuel: true };
   }
   const res = swimRules(history, opts);
-  const p = pauseOf(history, 'natation', opts.today, opts.joursNatation);
+  const p = pauseOf(history, 'natation', opts.today, opts.joursNatation, opts.decalages);
   const n = history.filter((h) => h.sport === 'natation' && h.swim?.longueurs).sort((a, b) => String(a.date).localeCompare(String(b.date))).at(-1)?.swim.longueurs;
   if (!p || !n) return res;
   const to = Math.min(cap, Math.max(4, Math.round(n * PAUSE_NATATION[p.rank])));
@@ -467,15 +476,20 @@ export function upcoming(history, settings, from, days = 14, q = null) {
 
 // Décalages encore utiles : pas annulés par une séance faite, nouveau jour pas encore passé.
 // Un seul par sport et par jour d'origine (le dernier choisi).
-export function activeMoves(list = [], history = [], from) {
-  const done = new Set(history.map((h) => `${dateOnly(h.date)}|${h.sport === 'autre' ? h.remplace : h.sport || 'course'}`));
+// Un décalage par sport et par jour d'origine : le dernier choisi.
+function uniqueMoves(list = []) {
   const byKey = new Map();
   for (const m of list || []) {
     if (!m?.sport || !m.from || !m.to || m.from === m.to) continue;
     byKey.set(`${m.from}|${m.sport}`, m);
   }
+  return [...byKey.values()];
+}
+
+export function activeMoves(list = [], history = [], from) {
+  const done = new Set(history.map((h) => `${dateOnly(h.date)}|${h.sport === 'autre' ? h.remplace : h.sport || 'course'}`));
   const seen = new Set();
-  return [...byKey.values()].filter((m) => {
+  return uniqueMoves(list).filter((m) => {
     if (m.to < from || done.has(`${m.from}|${m.sport}`) || seen.has(m.to)) return false;
     seen.add(m.to);
     return true;
@@ -507,6 +521,39 @@ export function moveOptions(history, settings, from, q, p) {
     out.push({ date: d, back: d === orig, decalages });
   }
   return out;
+}
+
+// Glisser une séance prévue `p` sur le jour `to` (calendrier du Programme). Jour libre : elle y
+// va. Jour avec une autre séance prévue : les deux s'échangent. Même liste settings.decalages
+// que « Avancer ou décaler » (un décalage par séance, compté depuis son jour d'origine).
+// Refusé si une séance disparaîtrait (deux courses sans jour de repos entre elles, par exemple).
+// Rend { decalages, other } ou { error }.
+export function dropMove(history, settings, from, q, p, to) {
+  if (!p || !to || to === p.date) return { error: null };
+  if (p.date < from) return { error: 'Cette séance est passée.' };
+  if (to < from) return { error: 'Ce jour est passé.' };
+  if (history.some((h) => dateOnly(h.date) === to)) return { error: 'Ce jour a déjà une séance faite.' };
+  const plan = upcoming(history, settings, from, HORIZON, q);
+  const other = plan.find((x) => x.date === to && x.sport !== 'repos') || null;
+  if (other && other.sport === p.sport) return { error: 'C’est déjà la même séance.' };
+  const at = Date.now();
+  const place = (list, item, day) => {
+    const orig = item.moved?.from || item.date;
+    const rest = list.filter((m) => !(m.from === orig && m.sport === item.sport));
+    return day === orig ? rest : [...rest, { sport: item.sport, from: orig, to: day, at }];
+  };
+  let decalages = place(settings.decalages || [], p, to);
+  if (other) decalages = place(decalages, other, p.date);
+  const count = (list, sport) => list.filter((x) => x.sport === sport).length;
+  const sim = upcoming(history, { ...settings, decalages }, from, HORIZON, q);
+  const ok = sim.some((x) => x.date === to && x.sport === p.sport)
+    && (!other || sim.some((x) => x.date === p.date && x.sport === other.sport))
+    && SPORTS.every((sp) => count(sim, sp) >= count(plan, sp));
+  if (!ok) {
+    const runs = [p, other].some((x) => x?.sport === 'course');
+    return { error: runs ? 'Impossible : il faut un jour de repos entre deux courses.' : 'Impossible : une séance sauterait.' };
+  }
+  return { decalages, other };
 }
 
 // Ce que change un bilan qu'on vient d'enregistrer : la prochaine séance du même sport,

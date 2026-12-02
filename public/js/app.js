@@ -17,7 +17,7 @@ import { drawCard, canvasBlob, fileName } from './share.js';
 import { testSession, isTest } from './test-seance.js';
 import { courseLibreSession, courseLibreCfg, isCourseLibre, BORNES as CL_BORNES } from './course-libre.js';
 import { libreSession, isLibre, libreState, libreAction, libreRallonge, libreDone, libreBlocs, libreResume, enCourse, GPS_FLOU, libreSegments, courseSegments, segmentTotals, libreFinir, testCfg, blocLabel } from './libre.js';
-import { upcoming, moveOptions, planOptions, nextRunLevel, runLevel, afterBilan, palierDesTests, HORIZON, GOALS_RUN, START_RUN, GOALS_SWIM, START_SWIM, LEVELS } from './plan.js';
+import { upcoming, moveOptions, dropMove, planOptions, nextRunLevel, runLevel, afterBilan, palierDesTests, HORIZON, GOALS_RUN, START_RUN, GOALS_SWIM, START_SWIM, LEVELS } from './plan.js';
 
 const app = document.getElementById('app');
 const audio = document.getElementById('player');
@@ -444,15 +444,213 @@ document.addEventListener('click', (e) => {
   const to = e.target.closest('[data-moveto]');
   if (to && moveCtx) {
     const o = moveCtx.opts[Number(to.dataset.moveto)];
-    const old = addDays(today(), -14);
+    const old = addDays(today(), -60); // gardés 60 jours : une séance déplacée ne compte jamais manquée
     update((d) => { d.settings.decalages = o.decalages.filter((m) => m.to >= old); });
     moveCtx = null;
+    calMsg = null;
     closeMoveSheet();
     selDay = o.date;
     weekScroll = null;
     render();
   }
 }, true);
+// --- Calendrier du Programme : semaine ou mois, filtre par sport, séances à glisser -------
+// Appui long sur une séance, puis la glisser sur un autre jour (événements tactiles : le
+// glisser-déposer HTML ne marche pas dans Safari sur iPhone). Ou la toucher, puis toucher le
+// jour. Jour avec une autre séance : les deux s'échangent. Même settings.decalages que
+// « Avancer ou décaler », et la séance déplacée ne compte jamais comme manquée.
+let calView = 'semaine';
+let calOffset = 0; // semaines ou mois depuis aujourd'hui
+let calPick = null; // séance touchée, en attente du jour (« date|sport »)
+let calMsg = null; // { text, error, undo }
+const CAL_KEY = 'foulee.calfiltre';
+let calHide = (() => { try { return new Set(JSON.parse(localStorage.getItem(CAL_KEY) || '[]')); } catch { return new Set(); } })();
+const CAL_SHORT = { course: 'Course', natation: 'Nage', muscu: 'Muscu', autre: 'Autre' };
+const calDetail = (p) => (p.sport === 'course' ? `P${p.level}` : p.sport === 'natation' ? `${p.longueurs} L` : p.sport === 'muscu' ? `${p.exercices.length} exos` : '');
+const calDay = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }).replace('.', '');
+const calBounds = (view) => (view === 'mois' ? [-1, 2] : [-2, Math.floor(HORIZON / 7) - 1]);
+const calRange = () => {
+  const t = today();
+  if (calView === 'semaine') {
+    const start = addDays(mondayOf(t), 7 * calOffset);
+    return { start, days: Array.from({ length: 7 }, (_, i) => addDays(start, i)), month: null, label: `${calDay(start)} – ${calDay(addDays(start, 6))}` };
+  }
+  const base = new Date(`${t.slice(0, 7)}-01T12:00:00`);
+  base.setMonth(base.getMonth() + calOffset);
+  const first = base.toLocaleDateString('sv-SE');
+  const month = first.slice(0, 7);
+  const start = mondayOf(first);
+  const days = [];
+  for (let d = start; d.slice(0, 7) <= month || days.length % 7; d = addDays(d, 1)) days.push(d);
+  return { start, days, month, label: base.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }) };
+};
+
+function calendarSection(d, plan) {
+  const t = today();
+  const sports = SPORTS_ALL.filter((sp) => practiced(d, sp));
+  const { days, month, label } = calRange();
+  const [min, max] = calBounds(calView);
+  const week = calView === 'semaine';
+  const cell = (day) => {
+    const done = d.history.filter((h) => String(h.date).slice(0, 10) === day);
+    const planned = plan.filter((p) => p.date === day && p.sport !== 'repos');
+    const shown = (sp) => !calHide.has(sp) || !sports.includes(sp);
+    const items = [
+      ...done.map((h) => (shown(sportOf(h)) ? `<span class="cal-s ${sportOf(h)} done" aria-label="${esc(SPORT_LABEL[sportOf(h)] || 'Autre')} faite">✓${week ? `<small>${CAL_SHORT[sportOf(h)] || 'Autre'}</small>` : ''}</span>` : `<i class="cal-dot ${sportOf(h)}"></i>`)),
+      ...planned.map((p) => {
+        if (!shown(p.sport)) return `<i class="cal-dot ${p.sport}"></i>`;
+        const key = `${p.date}|${p.sport}`;
+        return `<button class="cal-s ${p.sport}${p.moved ? ' moved' : ''}${calPick === key ? ' picked' : ''}" data-calitem="${esc(key)}" aria-label="${esc(SPORT_LABEL[p.sport])} du ${esc(dateLabel(p.date))}${p.moved ? ', déplacée' : ''}">${CAL_SHORT[p.sport]}${week ? `<small>${esc(calDetail(p))}</small>` : ''}</button>`;
+      }),
+    ].join('');
+    const cls = ['cal-day', day === t && 'today', day < t && 'past', month && day.slice(0, 7) !== month && 'out', calPick && day >= t && 'target'].filter(Boolean).join(' ');
+    return `<div class="${cls}" data-calday="${day}"><span class="cal-n">${week ? `${'LMMJVSD'[(new Date(`${day}T12:00:00`).getDay() + 6) % 7]} ` : ''}${Number(day.slice(8))}</span>${items}</div>`;
+  };
+  const picked = calPick && plan.find((p) => `${p.date}|${p.sport}` === calPick);
+  return `
+    <section class="cal" id="cal">
+      <div class="cal-top">
+        <div class="seg cal-seg"><button class="${week ? 'on' : ''}" data-calview="semaine">Semaine</button><button class="${week ? '' : 'on'}" data-calview="mois">Mois</button></div>
+        <div class="cal-nav"><button data-calnav="-1" aria-label="Précédent" ${calOffset <= min ? 'disabled' : ''}>‹</button><b>${esc(label)}</b><button data-calnav="1" aria-label="Suivant" ${calOffset >= max ? 'disabled' : ''}>›</button></div>
+      </div>
+      ${sports.length > 1 ? `<div class="cal-filters">${sports.map((sp) => `<button class="${sp}${calHide.has(sp) ? '' : ' on'}" data-calsport="${sp}" aria-pressed="${!calHide.has(sp)}">${esc(SPORT_LABEL[sp])}</button>`).join('')}</div>` : ''}
+      <div class="cal-grid ${week ? 'wk' : 'mo'}">${week ? '' : 'LMMJVSD'.split('').map((c) => `<span class="cal-h">${c}</span>`).join('')}${days.map(cell).join('')}</div>
+      ${picked ? `<p class="cal-msg pick ${picked.sport}">Touche le jour où mettre ${picked.sport === 'muscu' ? 'la muscu' : picked.sport === 'natation' ? 'la natation' : 'la course'} du ${esc(shortDayName(picked.date))}. <button class="day-link" data-calcancel>Annuler</button></p>`
+        : calMsg ? `<p class="cal-msg${calMsg.error ? ' error' : ''}">${esc(calMsg.text)}${calMsg.undo ? ' <button class="day-link" data-calundo>Annuler</button>' : ''}</p>`
+          : `<p class="muted small cal-hint">Appui long sur une séance, puis glisse-la sur un autre jour. Ou touche-la, puis touche le jour. Sur un jour qui a déjà une séance, les deux s'échangent.</p>`}
+    </section>`;
+}
+const SPORTS_ALL = ['course', 'natation', 'muscu'];
+
+function calDrop(key, to) {
+  const [date, sport] = key.split('|');
+  const d = load();
+  const p = planFor(d).find((x) => x.date === date && x.sport === sport);
+  calPick = null;
+  if (!p || to === date) { calMsg = null; return render(); }
+  const r = dropMove(d.history, d.settings, today(), d.profile.questionnaire, p, to);
+  if (r.error) { calMsg = { text: r.error, error: true }; return render(); }
+  const before = d.settings.decalages || [];
+  const old = addDays(today(), -60);
+  update((x) => { x.settings.decalages = r.decalages.filter((m) => m.to >= old); });
+  const what = (sp) => ({ course: 'Course', natation: 'Natation', muscu: 'Muscu' })[sp];
+  calMsg = {
+    text: r.other ? `${what(p.sport)} le ${shortDayName(to)}, ${what(r.other.sport).toLowerCase()} le ${shortDayName(date)}.` : `${what(p.sport)} déplacée au ${shortDayName(to)}.`,
+    undo: before,
+  };
+  selDay = to;
+  weekScroll = null;
+  render();
+}
+
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('#cal')) return;
+  if (calDrag.suppress > performance.now()) { e.preventDefault(); e.stopPropagation(); return; }
+  const v = e.target.closest('[data-calview]');
+  if (v) { if (calView !== v.dataset.calview) { calView = v.dataset.calview; calOffset = 0; } return render(); }
+  const n = e.target.closest('[data-calnav]');
+  if (n) { const [min, max] = calBounds(calView); calOffset = Math.max(min, Math.min(max, calOffset + Number(n.dataset.calnav))); return render(); }
+  const f = e.target.closest('[data-calsport]');
+  if (f) {
+    const sp = f.dataset.calsport;
+    if (calHide.has(sp)) calHide.delete(sp); else calHide.add(sp);
+    try { localStorage.setItem(CAL_KEY, JSON.stringify([...calHide])); } catch { /* filtre non gardé */ }
+    return render();
+  }
+  if (e.target.closest('[data-calcancel]')) { calPick = null; return render(); }
+  if (e.target.closest('[data-calundo]')) {
+    const before = calMsg?.undo || [];
+    update((x) => { x.settings.decalages = before; });
+    calMsg = { text: 'Changement annulé.' };
+    return render();
+  }
+  const it = e.target.closest('[data-calitem]');
+  if (it && (!calPick || calPick === it.dataset.calitem)) {
+    calPick = calPick ? null : it.dataset.calitem;
+    calMsg = null;
+    return render();
+  }
+  const day = e.target.closest('[data-calday]');
+  if (day && calPick) calDrop(calPick, day.dataset.calday);
+});
+
+// Glisser après un appui long (doigt ou souris).
+const calDrag = { timer: null, el: null, ghost: null, key: null, x: 0, y: 0, over: null, suppress: 0 };
+function calStart(el, x, y) {
+  if (!el.dataset.calitem || el.dataset.calitem.split('|')[0] < today()) return;
+  calDrag.el = el; calDrag.key = el.dataset.calitem; calDrag.x = x; calDrag.y = y;
+  clearTimeout(calDrag.timer);
+  calDrag.timer = setTimeout(() => {
+    const r = el.getBoundingClientRect();
+    const g = el.cloneNode(true);
+    g.classList.add('cal-ghost');
+    g.removeAttribute('data-calitem');
+    g.style.width = `${r.width}px`;
+    g.style.left = `${x - r.width / 2}px`;
+    g.style.top = `${y - r.height / 2}px`;
+    document.body.appendChild(g);
+    calDrag.ghost = g;
+    el.classList.add('dragging');
+    document.body.classList.add('cal-dragging');
+    calMove(x, y);
+  }, 380);
+}
+function calMove(x, y) {
+  const g = calDrag.ghost;
+  if (!g) {
+    if (Math.hypot(x - calDrag.x, y - calDrag.y) > 10) calCancel(); // on fait défiler : pas de glisser
+    return false;
+  }
+  g.style.left = `${x - g.offsetWidth / 2}px`;
+  g.style.top = `${y - g.offsetHeight / 2}px`;
+  const cellEl = document.elementFromPoint(x, y)?.closest('#cal [data-calday]');
+  if (calDrag.over && calDrag.over !== cellEl) calDrag.over.classList.remove('drop', 'swap');
+  calDrag.over = cellEl;
+  if (cellEl) {
+    const ok = cellEl.dataset.calday >= today() && cellEl.dataset.calday !== calDrag.key.split('|')[0];
+    cellEl.classList.toggle('drop', ok);
+    cellEl.classList.toggle('swap', ok && !!cellEl.querySelector('.cal-s:not(.done), .cal-dot'));
+  }
+  return true;
+}
+function calCancel() {
+  clearTimeout(calDrag.timer);
+  calDrag.ghost?.remove();
+  calDrag.el?.classList.remove('dragging');
+  calDrag.over?.classList.remove('drop', 'swap');
+  document.body.classList.remove('cal-dragging');
+  Object.assign(calDrag, { timer: null, el: null, ghost: null, key: null, over: null });
+}
+function calEnd() {
+  const dragging = !!calDrag.ghost;
+  const key = calDrag.key;
+  const to = calDrag.over?.dataset.calday;
+  calCancel();
+  if (!dragging) return false;
+  calDrag.suppress = performance.now() + 500;
+  if (to) calDrop(key, to);
+  return true;
+}
+document.addEventListener('touchstart', (e) => {
+  const el = e.target.closest?.('#cal [data-calitem]');
+  if (!el || e.touches.length > 1) return calCancel();
+  calStart(el, e.touches[0].clientX, e.touches[0].clientY);
+}, { passive: true });
+document.addEventListener('touchmove', (e) => {
+  if (!calDrag.key) return;
+  if (calMove(e.touches[0].clientX, e.touches[0].clientY)) e.preventDefault(); // pas de défilement pendant le glisser
+}, { passive: false });
+document.addEventListener('touchend', (e) => { if (calDrag.key && calEnd()) e.preventDefault(); }, { passive: false });
+document.addEventListener('touchcancel', calCancel);
+document.addEventListener('mousedown', (e) => {
+  if (e.button !== 0 || calDrag.suppress > performance.now()) return;
+  const el = e.target.closest?.('#cal [data-calitem]');
+  if (el) calStart(el, e.clientX, e.clientY);
+});
+document.addEventListener('mousemove', (e) => { if (calDrag.key) calMove(e.clientX, e.clientY); });
+document.addEventListener('mouseup', () => { if (calDrag.key) calEnd(); });
+document.addEventListener('contextmenu', (e) => { if (e.target.closest?.('#cal [data-calitem]')) e.preventDefault(); });
+
 function openCardioDetail(id) {
   const h = id === 'bilan' ? bilan : load().history.find((x) => x.id === id);
   if (!h?.cardio) return;
@@ -2243,6 +2441,8 @@ const screens = {
         ${palierPicker(d, run)}
       </section>` : ''}
       ${todayItem ? todayHero(todayItem) : ''}
+      <h3>Calendrier</h3>
+      ${calendarSection(d, plan)}
       <h3>Les ${progDays / 7} prochaines semaines</h3>
       ${rest.length ? `<div class="timeline">${rest.map((p) => planRow(p, p === firstRun)).join('')}</div>
         ${progDays < HORIZON ? '<button class="btn-ghost" data-moreplan style="width:100%;margin-top:8px">Voir 2 semaines de plus</button>' : ''}
