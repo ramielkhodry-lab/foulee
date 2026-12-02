@@ -403,15 +403,16 @@ export function upcoming(history, settings, from, days = 14, q = null) {
   // Séances décalées à la main (settings.decalages) : retirées de leur jour, posées sur le nouveau.
   const moves = activeMoves(settings.decalages, history, from);
   const movedOut = new Set(moves.map((m) => `${m.from}|${m.sport}`));
-  const movedIn = Object.fromEntries(moves.map((m) => [m.to, m]));
-  const isDay = (sport, jours, date, wd) => (movedIn[date]
-    ? movedIn[date].sport === sport
-    : (jours.includes(wd) && !movedOut.has(`${date}|${sport}`)) || extra[date] === sport) && !done.has(`${date}|${sport}`);
+  // Plusieurs séances peuvent arriver le même jour (deux séances le même jour, voulu).
+  const movedIn = Object.fromEntries(moves.map((m) => [`${m.to}|${m.sport}`, m]));
+  const hasMoveIn = new Set(moves.map((m) => m.to));
+  const isDay = (sport, jours, date, wd) => (movedIn[`${date}|${sport}`]
+    || (jours.includes(wd) && !movedOut.has(`${date}|${sport}`)) || extra[date] === sport) && !done.has(`${date}|${sport}`);
   const moveNote = (date, sport, reason) => {
-    const m = movedIn[date];
-    return m?.sport === sport ? `Décalée du ${shortDay(m.from)} à ta demande. ${reason || ''}`.trim() : reason;
+    const m = movedIn[`${date}|${sport}`];
+    return m ? `Décalée du ${shortDay(m.from)} à ta demande. ${reason || ''}`.trim() : reason;
   };
-  const movedTag = (date, sport) => (movedIn[date]?.sport === sport ? { moved: { from: movedIn[date].from } } : {});
+  const movedTag = (date, sport) => (movedIn[`${date}|${sport}`] ? { moved: { from: movedIn[`${date}|${sport}`].from } } : {});
   // Note de report sur la première séance du sport remplacé.
   const notes = Object.fromEntries(moved.map((r) => [r.sport, reportNote(r)]));
   const takeNote = (sport, reason) => { const n = notes[sport]; delete notes[sport]; return n ? `${n} ${reason || ''}`.trim() : reason; };
@@ -435,6 +436,10 @@ export function upcoming(history, settings, from, days = 14, q = null) {
   for (let i = 0; i < days; i++) {
     const date = addDays(from, i);
     const wd = weekday(date);
+    // Un jour = une séance, sauf si une séance y a été déplacée : alors toutes celles du jour.
+    const many = hasMoveIn.has(date);
+    const before = out.length;
+    const free = () => many || out.length === before;
     if (isDay('course', joursCourse, date, wd)) {
       // Au moins un jour de repos entre deux courses.
       if (runPlaced && daysBetween(runPlaced, date) < 2) {
@@ -453,7 +458,8 @@ export function upcoming(history, settings, from, days = 14, q = null) {
         level = nextRunLevel(sim, opts).level;
         history = sim;
       }
-    } else if (isDay('natation', joursNatation, date, wd)) {
+    }
+    if (free() && isDay('natation', joursNatation, date, wd)) {
       if (!swimDated) {
         swimDated = true;
         if (date !== from) { swim = nextSwim(history, { ...opts, today: date }); swimLongueurs = swim.longueurs; swimReason = swim.reason; }
@@ -461,12 +467,14 @@ export function upcoming(history, settings, from, days = 14, q = null) {
       out.push({ date, sport: 'natation', longueurs: swimLongueurs, bassin: swim.bassin, distance: swimLongueurs * swim.bassin, plan: swimPlan(swimLongueurs, swimFocus), focus: swimFocus, reason: moveNote(date, 'natation', takeNote('natation', swimReason)), ...takeTips('natation'), ...movedTag(date, 'natation'), ...(swim.ask && !out.some((x) => x.sport === 'natation') ? { ask: swim.ask } : {}) });
       swimLongueurs = Math.min(opts.maxLongueurs, swimLongueurs + 2);
       swimReason = 'Prévu si la séance précédente se passe bien. Recalculé après ton bilan.';
-    } else if (isDay('muscu', joursMuscu, date, wd)) {
+    }
+    if (free() && isDay('muscu', joursMuscu, date, wd)) {
       const m = muscuPlan(seance, history, q || {}, settings.muscuChoix || {}, settings.materiel, settings.coach);
       out.push({ date, sport: 'muscu', ...m, reason: moveNote(date, 'muscu', takeNote('muscu', firstMuscu.reason ?? m.reason)), ...takeTips('muscu'), ...movedTag(date, 'muscu') });
       firstMuscu.reason = 'Charges recalculées après chaque séance notée.';
       seance = followingSeance(seance, joursMuscu.length);
-    } else {
+    }
+    if (out.length === before) {
       const m = moves.find((x) => x.from === date && !done.has(`${date}|${x.sport}`));
       if (m) out.push({ date, sport: 'repos', reason: `${SPORT_NOUN[m.sport]} décalée au ${shortDay(m.to)}.` });
     }
@@ -490,8 +498,9 @@ export function activeMoves(list = [], history = [], from) {
   const done = new Set(history.map((h) => `${dateOnly(h.date)}|${h.sport === 'autre' ? h.remplace : h.sport || 'course'}`));
   const seen = new Set();
   return uniqueMoves(list).filter((m) => {
-    if (m.to < from || done.has(`${m.from}|${m.sport}`) || seen.has(m.to)) return false;
-    seen.add(m.to);
+    const k = `${m.to}|${m.sport}`;
+    if (m.to < from || done.has(`${m.from}|${m.sport}`) || seen.has(k)) return false;
+    seen.add(k);
     return true;
   });
 }
@@ -526,16 +535,20 @@ export function moveOptions(history, settings, from, q, p) {
 // Glisser une séance prévue `p` sur le jour `to` (calendrier du Programme). Jour libre : elle y
 // va. Jour avec une autre séance prévue : les deux s'échangent. Même liste settings.decalages
 // que « Avancer ou décaler » (un décalage par séance, compté depuis son jour d'origine).
+// Avec mode 'ajout', l'autre séance reste : deux séances le même jour.
 // Refusé si une séance disparaîtrait (deux courses sans jour de repos entre elles, par exemple).
 // Rend { decalages, other } ou { error }.
-export function dropMove(history, settings, from, q, p, to) {
+export function dropMove(history, settings, from, q, p, to, mode = 'echange') {
   if (!p || !to || to === p.date) return { error: null };
   if (p.date < from) return { error: 'Cette séance est passée.' };
   if (to < from) return { error: 'Ce jour est passé.' };
   if (history.some((h) => dateOnly(h.date) === to)) return { error: 'Ce jour a déjà une séance faite.' };
   const plan = upcoming(history, settings, from, HORIZON, q);
-  const other = plan.find((x) => x.date === to && x.sport !== 'repos') || null;
-  if (other && other.sport === p.sport) return { error: 'C’est déjà la même séance.' };
+  const there = plan.filter((x) => x.date === to && x.sport !== 'repos');
+  if (there.some((x) => x.sport === p.sport)) return { error: `Il y a déjà ${p.sport === 'muscu' ? 'une muscu' : p.sport === 'natation' ? 'une natation' : 'une course'} ce jour-là.` };
+  if (mode !== 'ajout' && there.length > 1) return { error: 'Ce jour a déjà deux séances : impossible d’échanger.' };
+  const other = mode === 'ajout' ? null : there[0] || null;
+  const kept = mode === 'ajout' ? there : [];
   const at = Date.now();
   const place = (list, item, day) => {
     const orig = item.moved?.from || item.date;
@@ -548,6 +561,7 @@ export function dropMove(history, settings, from, q, p, to) {
   const sim = upcoming(history, { ...settings, decalages }, from, HORIZON, q);
   const ok = sim.some((x) => x.date === to && x.sport === p.sport)
     && (!other || sim.some((x) => x.date === p.date && x.sport === other.sport))
+    && kept.every((k) => sim.some((x) => x.date === to && x.sport === k.sport))
     && SPORTS.every((sp) => count(sim, sp) >= count(plan, sp));
   if (!ok) {
     const runs = [p, other].some((x) => x?.sport === 'course');

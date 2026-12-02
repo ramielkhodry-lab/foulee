@@ -59,6 +59,9 @@ for (const [name, dev] of [['iphone', devices['iPhone 13']], ['android', devices
   await page.screenshot({ path: `${out}/${name}-2-glisser.png` });
   await touch('touchEnd');
   await page.waitForTimeout(600); // le clic qui suit un glisser est ignoré 0,5 s
+  await page.waitForSelector('.cal-ask');
+  await page.screenshot({ path: `${out}/${name}-3a-choix.png` });
+  await page.click('[data-calmode="echange"]');
   await page.screenshot({ path: `${out}/${name}-3-echangees.png` });
   if (!(await page.locator('[data-calday="2026-12-04"] [data-calitem="2026-12-04|muscu"]').count())) errors.push(`${name} muscu pas le vendredi`);
   if (!(await page.locator('[data-calday="2026-12-05"] [data-calitem="2026-12-05|course"]').count())) errors.push(`${name} course pas le samedi`);
@@ -72,6 +75,19 @@ for (const [name, dev] of [['iphone', devices['iPhone 13']], ['android', devices
   // Annuler.
   await page.click('[data-calundo]');
   if (!(await page.locator('[data-calitem="2026-12-04|course"]').count())) errors.push(`${name} annuler`);
+  // Deux séances le même jour : muscu du samedi ajoutée au vendredi.
+  await page.click('[data-calitem="2026-12-05|muscu"]');
+  await page.click('[data-calday="2026-12-04"]');
+  await page.click('[data-calmode="ajout"]');
+  if ((await page.locator('[data-calday="2026-12-04"] [data-calitem]').count()) !== 2) errors.push(`${name} deux séances le vendredi`);
+  await page.screenshot({ path: `${out}/${name}-3b-deux-le-meme-jour.png` });
+  await page.click('[data-tab="accueil"]');
+  await page.click('[data-pickday="2026-12-04"]');
+  if ((await page.locator('.day-card').count()) !== 2) errors.push(`${name} accueil : pas les deux séances`);
+  await page.locator('.day-card').nth(1).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${out}/${name}-3c-accueil-deux-seances.png` });
+  await page.click('[data-tab="programme"]');
+  await page.click('[data-calundo]');
   // Toucher puis toucher le jour : course du vendredi au jeudi (jour libre).
   await page.click('[data-calitem="2026-12-04|course"]');
   await page.screenshot({ path: `${out}/${name}-4-toucher.png` });

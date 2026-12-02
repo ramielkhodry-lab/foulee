@@ -890,3 +890,6 @@ body.cal-dragging, body.cal-dragging * { -webkit-user-select: none; user-select:
 .cal-msg.error { color: var(--danger); }
 .cal-msg .day-link { display: inline; padding: 0; margin: 0 0 0 4px; min-height: 0; }
 .cal-hint { margin: 10px 0 0; }
+.cal-ask { margin: 10px 0 0; padding: 12px; background: var(--surface); border-radius: 14px; }
+.cal-ask p { margin: 0 0 10px; font-size: 15px; }
+.cal-ask .row button { min-height: 44px; font-size: 15px; }

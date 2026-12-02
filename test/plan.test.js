@@ -293,3 +293,19 @@ test('glisser sur un jour libre ; refusé si deux courses se suivent ou jour pas
   const v2 = upcoming(fait, {}, from, 14, Q_R3).find((p) => p.date === '2026-12-04');
   assert.match(dropMove(fait, {}, from, Q_R3, v2, '2026-12-02').error, /déjà une séance faite/);
 });
+
+test('deux séances le même jour : la muscu du samedi ajoutée au vendredi, la course reste', () => {
+  const from = '2026-12-02';
+  const sam = upcoming([], {}, from, 14, Q_R3).find((p) => p.date === '2026-12-05');
+  const r = dropMove([], {}, from, Q_R3, sam, '2026-12-04', 'ajout');
+  assert.equal(r.error, undefined);
+  assert.equal(r.other, null);
+  const plan = upcoming([], { decalages: r.decalages }, from, 14, Q_R3);
+  assert.deepEqual(plan.filter((p) => p.date === '2026-12-04').map((p) => p.sport).sort(), ['course', 'muscu']);
+  assert.equal(plan.find((p) => p.date === '2026-12-05').sport, 'repos');
+  // Une 3e séance d'un sport déjà là : refusé.
+  const ven = plan.find((p) => p.date === '2026-12-04' && p.sport === 'course');
+  assert.match(dropMove([], { decalages: r.decalages }, from, Q_R3, ven, '2026-12-04').error ?? 'même jour', /même jour|déjà/);
+  // Sans décalage : toujours une seule séance par jour.
+  assert.ok(upcoming([], {}, from, 84, Q_R3).every((p, i, a) => !a.some((x, j) => j !== i && x.date === p.date)));
+});

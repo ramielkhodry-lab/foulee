@@ -516,26 +516,39 @@ function calendarSection(d, plan) {
       ${sports.length > 1 ? `<div class="cal-filters">${sports.map((sp) => `<button class="${sp}${calHide.has(sp) ? '' : ' on'}" data-calsport="${sp}" aria-pressed="${!calHide.has(sp)}">${esc(SPORT_LABEL[sp])}</button>`).join('')}</div>` : ''}
       <div class="cal-grid ${week ? 'wk' : 'mo'}">${week ? '' : 'LMMJVSD'.split('').map((c) => `<span class="cal-h">${c}</span>`).join('')}${days.map(cell).join('')}</div>
       ${picked ? `<p class="cal-msg pick ${picked.sport}">Touche le jour où mettre ${picked.sport === 'muscu' ? 'la muscu' : picked.sport === 'natation' ? 'la natation' : 'la course'} du ${esc(shortDayName(picked.date))}. <button class="day-link" data-calcancel>Annuler</button></p>`
+        : calMsg?.ask ? calAskHtml(calMsg.ask)
         : calMsg ? `<p class="cal-msg${calMsg.error ? ' error' : ''}">${esc(calMsg.text)}${calMsg.undo ? ' <button class="day-link" data-calundo>Annuler</button>' : ''}</p>`
-          : `<p class="muted small cal-hint">Appui long sur une séance, puis glisse-la sur un autre jour. Ou touche-la, puis touche le jour. Sur un jour qui a déjà une séance, les deux s'échangent.</p>`}
+          : `<p class="muted small cal-hint">Appui long sur une séance, puis glisse-la sur un autre jour. Ou touche-la, puis touche le jour. Sur un jour qui a déjà une séance : tu choisis d'échanger ou de garder les deux.</p>`}
     </section>`;
 }
 const SPORTS_ALL = ['course', 'natation', 'muscu'];
+const CAL_LE = { course: 'la course', natation: 'la natation', muscu: 'la muscu' };
+function calAskHtml(a) {
+  const swap = a.other.length === 1;
+  return `<div class="cal-ask"><p>Le ${esc(shortDayName(a.to))}, il y a déjà ${a.other.map((x) => CAL_LE[x]).join(' et ')}.</p>
+    <div class="row">${swap ? `<button data-calmode="echange">Échanger</button>` : ''}<button class="${swap ? '' : 'btn-primary'}" data-calmode="ajout">Les deux ce jour-là</button></div>
+    <button class="day-link" data-calcancel>Annuler</button></div>`;
+}
 
-function calDrop(key, to) {
+function calDrop(key, to, mode = null) {
   const [date, sport] = key.split('|');
   const d = load();
   const p = planFor(d).find((x) => x.date === date && x.sport === sport);
   calPick = null;
   if (!p || to === date) { calMsg = null; return render(); }
-  const r = dropMove(d.history, d.settings, today(), d.profile.questionnaire, p, to);
+  const there = planFor(d).filter((x) => x.date === to && x.sport !== 'repos');
+  if (!mode && there.length && !there.some((x) => x.sport === sport)) {
+    calMsg = { ask: { key, to, sport, other: there.map((x) => x.sport) } };
+    return render();
+  }
+  const r = dropMove(d.history, d.settings, today(), d.profile.questionnaire, p, to, mode || 'echange');
   if (r.error) { calMsg = { text: r.error, error: true }; return render(); }
   const before = d.settings.decalages || [];
   const old = addDays(today(), -60);
   update((x) => { x.settings.decalages = r.decalages.filter((m) => m.to >= old); });
   const what = (sp) => ({ course: 'Course', natation: 'Natation', muscu: 'Muscu' })[sp];
   calMsg = {
-    text: r.other ? `${what(p.sport)} le ${shortDayName(to)}, ${what(r.other.sport).toLowerCase()} le ${shortDayName(date)}.` : `${what(p.sport)} déplacée au ${shortDayName(to)}.`,
+    text: r.other ? `${what(p.sport)} le ${shortDayName(to)}, ${what(r.other.sport).toLowerCase()} le ${shortDayName(date)}.` : mode === 'ajout' ? `${what(p.sport)} ajoutée le ${shortDayName(to)} : deux séances ce jour-là.` : `${what(p.sport)} déplacée au ${shortDayName(to)}.`,
     undo: before,
   };
   selDay = to;
@@ -557,7 +570,9 @@ document.addEventListener('click', (e) => {
     try { localStorage.setItem(CAL_KEY, JSON.stringify([...calHide])); } catch { /* filtre non gardé */ }
     return render();
   }
-  if (e.target.closest('[data-calcancel]')) { calPick = null; return render(); }
+  if (e.target.closest('[data-calcancel]')) { calPick = null; calMsg = null; return render(); }
+  const md = e.target.closest('[data-calmode]');
+  if (md && calMsg?.ask) { const a = calMsg.ask; return calDrop(a.key, a.to, md.dataset.calmode); }
   if (e.target.closest('[data-calundo]')) {
     const before = calMsg?.undo || [];
     update((x) => { x.settings.decalages = before; });
@@ -1020,9 +1035,10 @@ function dayPanel(history, plan, sel) {
       ${manualButtons(load(), 'btn-ghost', sel)}</section>`;
   }
   const p = plan.find((x) => x.date === sel);
+  const all = plan.filter((x) => x.date === sel && x.sport !== 'repos'); // deux séances le même jour possibles
   const doneToday = sel === t ? history.filter((h) => String(h.date).slice(0, 10) === sel) : [];
   // Séance faite aujourd'hui (ex. une course refaite) un jour où autre chose est prévu : on montre les deux.
-  if (p && p.sport !== 'repos') return `${doneToday.length ? `<h3 style="margin-top:0">Fait aujourd'hui</h3><div class="list" style="margin-bottom:16px">${doneToday.map((h) => historyRow(h)).join('')}</div>` : ''}${sessionCard(p)}`;
+  if (p && p.sport !== 'repos') return `${doneToday.length ? `<h3 style="margin-top:0">Fait aujourd'hui</h3><div class="list" style="margin-bottom:16px">${doneToday.map((h) => historyRow(h)).join('')}</div>` : ''}${all.map(sessionCard).join('<div style="height:14px"></div>')}`;
   if (doneToday.length) return `<h3 style="margin-top:0">Aujourd'hui</h3><div class="list">${doneToday.map((h) => historyRow(h, true)).join('')}</div>`;
   return `
     <section class="day-card repos">
@@ -2455,19 +2471,23 @@ const screens = {
 
   demarrer() {
     const d = load();
-    const todayItem = planFor(d, 1).find((p) => p.date === today() && p.sport !== 'repos');
+    const todays = planFor(d, 1).filter((p) => p.date === today() && p.sport !== 'repos');
+    const tc = todays.find((p) => p.sport === 'course');
+    const tn = todays.find((p) => p.sport === 'natation');
+    const tm = todays.find((p) => p.sport === 'muscu');
+    const h = (x) => (x === todays[0] ? `<h3 style="margin-top:0">Prévu aujourd'hui</h3>` : '');
     const resumable = savedLive();
     return `
       <h1>Démarrer</h1>
       ${pendingBilanAlert()}
       ${resumable && !pendingBilan() && !canResume(resumable) ? resumeAlert(resumable) : ''}
       ${resumable && !pendingBilan() && canResume(resumable) ? `<button class="option" data-resume><span><span>Reprendre « ${esc(resumable.session.name)} »</span><span class="muted">Arrêtée à ${mmss(resumable.pos)}</span></span><span class="go">▶</span></button>` : ''}
-      ${todayItem?.sport === 'course' ? `<h3 style="margin-top:0">Prévu aujourd'hui</h3>
-        <button class="option" data-startplan="${esc(todayItem.date)}"><span><span>Palier ${todayItem.level} · ${Math.round(total(todayItem.steps) / 60)} min</span><span class="muted">${esc(todayItem.title)}</span></span><span class="go">▶</span></button>` : ''}
-      ${todayItem?.sport === 'natation' ? `<h3 style="margin-top:0">Prévu aujourd'hui</h3>
-        <button class="option natation" data-logplan="natation"><span><span>Natation · ${todayItem.longueurs} longueurs</span><span class="muted">Pas de téléphone dans l'eau : note-la en sortant.</span></span><span class="go">+</span></button>` : ''}
-      ${todayItem?.sport === 'muscu' ? `<h3 style="margin-top:0">Prévu aujourd'hui</h3>
-        <button class="option muscu" data-muscugo><span><span>${savedGuided() ? 'Reprendre · ' : ''}${esc(todayItem.title)} · ${todayItem.exercices.length} exercices</span><span class="muted">Guidée : minuteur de récup entre les séries, durée mesurée.</span></span><span class="go">▶</span></button>
+      ${tc ? `${h(tc)}
+        <button class="option" data-startplan="${esc(tc.date)}"><span><span>Palier ${tc.level} · ${Math.round(total(tc.steps) / 60)} min</span><span class="muted">${esc(tc.title)}</span></span><span class="go">▶</span></button>` : ''}
+      ${tn ? `${h(tn)}
+        <button class="option natation" data-logplan="natation"><span><span>Natation · ${tn.longueurs} longueurs</span><span class="muted">Pas de téléphone dans l'eau : note-la en sortant.</span></span><span class="go">+</span></button>` : ''}
+      ${tm ? `${h(tm)}
+        <button class="option muscu" data-muscugo><span><span>${savedGuided() ? 'Reprendre · ' : ''}${esc(tm.title)} · ${tm.exercices.length} exercices</span><span class="muted">Guidée : minuteur de récup entre les séries, durée mesurée.</span></span><span class="go">▶</span></button>
         <button class="option muscu" data-logplan="muscu"><span><span>La noter sans guidage</span><span class="muted">Séance déjà faite : charges et répétitions à la main.</span></span><span class="go">+</span></button>` : ''}
       <h3>Course guidée</h3>
       ${d.sessions.map((x) => `<button class="option" data-start="${esc(x.id)}"><span><span>${esc(x.name)}</span><span class="muted">${minutesLabel(total(x.steps))} · ${x.steps.length} étapes</span></span><span class="go">▶</span></button>`).join('')}
