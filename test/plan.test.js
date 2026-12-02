@@ -346,5 +346,5 @@ test('natation : objectif enregistré avec la séance = palier prévu ce jour-l�
   const { swimObjectif } = await import('../public/js/plan.js');
   const q = { sports: ['natation'], joursNatation: [3], bassin: 25, objectifNatation: 1500 };
   const h = [{ id: 'a', sport: 'natation', date: '2026-11-25T19:00', swim: { bassinM: 25, longueurs: 30 }, difficulte: 3 }];
-  assert.deepEqual(swimObjectif(h, {}, q, '2026-12-02T19:00'), { objectif: 32, palier: 8 });
+  assert.deepEqual(swimObjectif(h, {}, q, '2026-12-02T19:00'), { objectif: 28, palier: 7 }); // une seule séance de 30 : palier 7 consolidé
 });
