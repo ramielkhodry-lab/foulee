@@ -702,8 +702,8 @@ function montreBlock(h) {
     m.distKm && [(fromWatch ? h.distanceKm : m.distKm).toLocaleString('fr-FR'), 'km'],
     m.distKm && fromWatch && h.allureSecKm && [allure(h.allureSecKm).replace('/km', ''), '/km'],
     m.kcal && [m.kcal, 'kcal actives'],
-    m.puissance && [m.puissance, 'W de puissance'],
-    m.cadence && [m.cadence, 'pas/min'],
+    m.puissance && h.sport !== 'autre' && [m.puissance, 'W de puissance'],
+    m.cadence && h.sport !== 'autre' && [m.cadence, 'pas/min'],
     m.nageM && [m.nageM, 'm nagés'],
     m.mvt && h.swim?.longueurs && [Math.round(m.mvt / h.swim.longueurs), 'mouvements / longueur'],
   ].filter(Boolean);
@@ -853,7 +853,7 @@ function historyRow(h, open = false) {
   if (h.montre?.kcal) parts.push(`${h.montre.kcal} kcal`);
   if (h.deniveleM) parts.push(`D+ ${h.deniveleM} m`);
   if (sport === 'muscu' && h.exercices?.length) parts.unshift(`${h.sessionName} · ${h.exercices.length} exercices`);
-  if (sport === 'autre') parts.unshift(`${esc(h.activite || 'Autre activité')}${h.remplace ? ` · à la place de la ${SPORT_LABEL[h.remplace].toLowerCase()}` : ''}`);
+  if (sport === 'autre') parts.unshift(`${esc(h.activite || 'Autre activité')}${h.fenetre ? ` · ${hhmm(h.fenetre[0])}` : ''}${h.remplace ? ` · à la place de la ${SPORT_LABEL[h.remplace].toLowerCase()}` : ''}`);
   const feel = [
     h.difficulte && `difficulté ${h.difficulte}/5`,
     h.essoufflement && `essoufflement ${h.essoufflement}/5`,
@@ -2426,6 +2426,7 @@ const screens = {
       </header>
       <p class="motto">Discipline aujourd'hui<br>Progrès demain</p>
       ${pendingBilanAlert()}
+      ${importAlert(d)}
       ${resumable ? resumeAlert(resumable) : ''}
       ${muscuResumeAlert()}
       ${d.profile.questionnaire ? '' : questionnaireBanner()}
@@ -2962,17 +2963,20 @@ const screens = {
     const nages = ['crawl', 'brasse', 'dos', 'papillon'];
     const autre = b.sport === 'autre';
     return `
-      <h1>${autre ? 'Autre activité' : b.sport === 'muscu' ? esc(b.sessionName) : swim ? 'Séance de natation' : b.fromPlan ? 'Course du programme' : 'Course libre'}</h1>
+      <h1>${autre ? (b.remplace ? 'Autre activité' : 'Séance libre') : b.sport === 'muscu' ? esc(b.sessionName) : swim ? 'Séance de natation' : b.fromPlan ? 'Course du programme' : 'Course libre'}</h1>
       ${b.horaires ? `<p class="muted">Séance guidée · ${esc(b.horaires)}, durée mesurée. Séries notées pendant la séance : corrige si besoin, puis note ton ressenti.</p>` : b.fromPlan ? '<p class="muted">Prérempli avec le programme du jour. Corrige ce qui a changé, puis note ton ressenti.</p>' : ''}
       ${autre && b.remplace ? `<p class="muted">À la place de ta ${SPORT_LABEL[b.remplace].toLowerCase()} du jour. Elle sera décalée, pas sautée, et ce que tu notes ici ne fait pas monter ton programme.</p>` : ''}
       <div class="card">
         ${autre ? `<label for="activite" style="margin-top:0">Activité</label>
-        <input id="activite" placeholder="Ex. : padel" maxlength="40" value="${esc(b.activite)}">
+        <input id="activite" placeholder="Ex. : kettlebell" maxlength="40" value="${esc(b.activite)}">
         <div class="chips">${ACTIVITES.map((a) => `<button data-act="${a}" class="${b.activite === a ? 'on' : ''}">${a}</button>`).join('')}</div>` : ''}
         ${autre && b.remplace ? '' : `<label for="date">Date</label>
         <input id="date" type="date" value="${esc(String(b.date).slice(0, 10))}">`}
+        ${autre && cardioOn() ? `<label for="heure">Heure de début</label>
+        <input id="heure" type="time" value="${esc(b.heureDebut || '')}">` : ''}
         <label for="duree">Durée (minutes)</label>
         <input id="duree" type="number" inputmode="numeric" min="1" max="600" value="${b.elapsedSec ? Math.round(b.elapsedSec / 60) : ''}">
+        ${autre && cardioOn() ? libreWatch(b) : ''}
         ${b.sport === 'muscu' || autre ? '' : swim ? `
           <label for="bassin">Longueur du bassin (m)</label>
           <select id="bassin">${[25, 50, 33].map((m) => `<option value="${m}" ${b.swim.bassinM === m ? 'selected' : ''}>${m} m</option>`).join('')}</select>
@@ -3470,6 +3474,7 @@ function readSaisie() {
   bilan.commentaire = v('comm').value.trim();
   if (bilan.sport === 'autre') {
     bilan.activite = v('activite').value.trim();
+    if (v('heure')) setLibreWindow(bilan, v('heure').value);
   } else if (bilan.sport === 'muscu') {
     bilan.exercices.forEach((x, i) => {
       const kg = parseFloat(String(v(`kg-${i}`)?.value ?? '').replace(',', '.'));
@@ -3825,6 +3830,13 @@ document.addEventListener('click', (e) => {
   } else if (ds.progsport) {
     progSport = ds.progsport;
     render();
+  } else if ('importlibre' in ds) {
+    bilan = newManual('autre');
+    bilan.date = String(ds.importlibre || today()).slice(0, 10);
+    go('saisie');
+  } else if ('importvu' in ds) {
+    update((d) => { d.settings.importVu = Number(ds.importvu); });
+    render();
   } else if (ds.autre) {
     bilan = newManual('autre');
     bilan.remplace = ds.autre;
@@ -4010,6 +4022,11 @@ document.addEventListener('change', (e) => {
       render();
     }
     if (e.target.id === 'longueurs' || e.target.id === 'bassin') render();
+    if (bilan.sport === 'autre' && ['heure', 'duree', 'date'].includes(e.target.id)) {
+      cardioUi.message = null;
+      fetchCardio({ force: true });
+      render();
+    }
   } else if (e.target.id === 'prenom') {
     update((d) => { d.profile.prenom = e.target.value.trim(); });
   } else if (current === 'edit') {
@@ -4589,7 +4606,7 @@ async function fetchCardio({ force = false } = {}) {
   const swimOf = (h) => swimWindow((autres.nage || []).filter(([t]) => !taken.some(([a, b]) => t >= a && t <= b)), ...dayRange(h.date));
   const rangeOf = (h) => windowOf(h) || (swimTodo(h) ? dayRange(h.date) : null);
   const saved = load().history.filter((h) => missing(h) && rangeOf(h) && rangeOf(h)[1] > limit);
-  const editing = bilan && (current === 'bilan' || (current === 'saisie' && bilan.sport === 'natation'));
+  const editing = bilan && (current === 'bilan' || (current === 'saisie' && (bilan.sport === 'natation' || (bilan.sport === 'autre' && windowOf(bilan)))));
   const pending = editing && missing(bilan) && rangeOf(bilan) && rangeOf(bilan)[1] > limit ? [bilan] : [];
   const all = [...saved, ...pending];
   if (!all.length) return;
@@ -4677,13 +4694,58 @@ async function fetchCardio({ force = false } = {}) {
 // au poignet), jamais une distance tapée à la main. Celle du téléphone reste notée.
 function attachMontre(h, m) {
   h.montre = m;
-  if (!m.distKm || h.distanceSource === 'manuelle') return;
+  // Séance libre : la distance de la montre reste dans ses mesures, sans devenir le chiffre de la séance.
+  if (!m.distKm || h.distanceSource === 'manuelle' || h.sport === 'autre') return;
   if (h.distanceSource === 'gps' && h.distanceKm) h.distanceGpsKm = h.distanceKm;
   const d = mergeDistance(h.distanceGpsKm, h.gpsIncomplet, m.distKm);
   h.distanceKm = d.km;
   h.distanceSource = d.source;
   h.distanceEstimee = false;
   h.allureSecKm = h.elapsedSec ? Math.round(h.elapsedSec / d.km) : null;
+}
+
+// Séance libre (« + Autre ») : heure de début et durée recopiées de l'app Forme. Elles donnent
+// la plage où l'on prend le cardio et les calories de la montre. Le Raccourci n'envoie que des
+// mesures, pas les entraînements : Foulée ne devine jamais cette plage.
+function setLibreWindow(b, heure) {
+  const day = String(b.date).slice(0, 10);
+  const start = /^\d{2}:\d{2}$/.test(heure || '') ? new Date(`${day}T${heure}:00`).getTime() : NaN;
+  const fen = Number.isFinite(start) && b.elapsedSec ? [start, start + b.elapsedSec * 1000] : null;
+  const same = (b.fenetre || null)?.join() === (fen || null)?.join();
+  b.heureDebut = fen ? heure : (heure || null);
+  if (same) return;
+  if (fen) b.fenetre = fen; else delete b.fenetre;
+  delete b.cardio; delete b.montre;
+}
+
+function libreWatch(b) {
+  const m = b.montre;
+  const box = b.cardio || m ? `${m ? montreBlock(b) : ''}${b.cardio ? cardioBlock(b.cardio, 'bilan') : ''}` : '';
+  return `<div class="hr-wait">
+    <p class="small" style="margin:0"><b>Ta montre :</b> recopie l'heure de début et la durée de l'app Forme (Résumé > ta séance). Foulée y ajoute ton cardio et tes calories mesurés pendant ce temps.</p>
+    ${b.fenetre ? `<p class="muted small" style="margin:6px 0 0">De ${hhmm(b.fenetre[0])} à ${hhmm(b.fenetre[1])}.${cardioUi.busy ? ' Recherche des mesures…' : ''}</p>` : ''}
+    ${b.fenetre && !box && cardioUi.message ? `<p class="muted small" style="margin:6px 0 0">${esc(cardioUi.message)}</p>` : ''}
+  </div>${box}`;
+}
+
+// Le Raccourci a envoyé des mesures aujourd'hui, mais aucune séance notée ne les couvre :
+// on propose de noter une séance libre. « Pas une séance » la fait disparaître.
+function importAlert(d) {
+  const t = cardioUi.status?.lastUsedAt;
+  if (!cardioOn() || !t || d.settings.importVu === t) return '';
+  const day = today();
+  if (new Date(t).toLocaleDateString('sv-SE') !== day) return '';
+  const todays = d.history.filter((h) => String(h.date).slice(0, 10) === day);
+  // Séance du jour sans heure connue : impossible de savoir si elle couvre l'envoi, on ne dit rien.
+  const covered = todays.some((h) => {
+    const w = windowOf(h);
+    return !w || (t >= w[0] && t <= w[1] + 3 * 3600_000);
+  });
+  if (covered) return '';
+  return `<div class="alert pending import-alert">
+    <p style="margin:0"><b>Ta montre a envoyé des mesures à ${hhmm(t)}</b>, mais aucune séance n'est notée aujourd'hui.</p>
+    <div class="row" style="margin-top:8px"><button class="btn-dark" data-importlibre="${day}">Noter une séance libre</button><button data-importvu="${t}">Pas une séance</button></div>
+  </div>`;
 }
 
 async function refreshCardio() {
@@ -4693,7 +4755,7 @@ async function refreshCardio() {
     // Le réglage suit le serveur : un import activé depuis un autre téléphone s'applique ici.
     if (Boolean(load().settings.cardio) !== cardioUi.status.active) update((d) => { d.settings.cardio = cardioUi.status.active; });
   } catch {}
-  if (current === 'profil') render();
+  if (current === 'profil' || (current === 'accueil' && importAlert(load()))) render();
 }
 
 document.addEventListener('click', (e) => {
@@ -4761,6 +4823,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || current === 'live') return;
   retryIA();
   fetchCardio({ force: current === 'bilan' });
+  refreshCardio();
 });
 
 // Bulle du coach : toujours à l'écran (sauf en séance guidée et dans le chat), déplaçable au
