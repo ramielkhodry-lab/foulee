@@ -55,7 +55,7 @@ for (const [name, dev] of [['iphone', 'iPhone 13'], ['android', 'Pixel 7']]) {
   const pts = page.locator('.prog [data-curvetip]');
   check(await pts.count() === 2, `${name} : 2 semaines de course attendues, ${await pts.count()}`);
   await pts.first().click();
-  const tip = page.locator('.ct.on .curve-tip');
+  const tip = page.locator('.curve-float .curve-tip');
   const txt = await tip.innerText();
   check(/Semaine du 2\/11 au 8\/11/i.test(txt), `${name} : titre de semaine absent (${txt})`);
   check(/8,4 km/.test(txt) && /2 séances · 1 h 18 au total/.test(txt), `${name} : total semaine faux (${txt})`);
@@ -72,7 +72,7 @@ for (const [name, dev] of [['iphone', 'iPhone 13'], ['android', 'Pixel 7']]) {
   // Une seule séance : toucher la bulle entière ouvre la séance.
   await page.evaluate(() => scrollTo(0, 0));
   await pts.nth(1).click();
-  await page.locator('.ct.on .curve-tip').click();
+  await page.locator('.curve-float .curve-tip').click();
   await page.waitForTimeout(600);
   check(await page.locator('details.hist[data-hist="c3"]').evaluate((el) => el.open), `${name} : bulle à une séance ne l'ouvre pas`);
 
@@ -84,7 +84,7 @@ for (const [name, dev] of [['iphone', 'iPhone 13'], ['android', 'Pixel 7']]) {
   const circles = await page.locator('.prog svg.curve circle[r="3.5"]').count();
   check(circles === 2, `${name} : 2 points muscu attendus, ${circles}`);
   await mp.nth(0).click();
-  const mt = await page.locator('.ct.on .curve-tip').innerText();
+  const mt = await page.locator('.curve-float .curve-tip').innerText();
   check(/2 séances/.test(mt) && /mar\. 10 nov\./.test(mt) && /mer\. 11 nov\./.test(mt), `${name} : bulle muscu (${mt})`);
   await page.screenshot({ path: `${out}/${name}-3-bulle-muscu.png` });
   check(!errors.length, `${name} : erreurs ${errors.join(' | ')}`);
