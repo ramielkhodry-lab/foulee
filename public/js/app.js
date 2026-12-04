@@ -722,14 +722,15 @@ function montreBlock(h) {
 
 // Progression : cardio des dernières courses mesurées par la montre. Comparer au même palier.
 function cardioTrend(runs) {
-  const list = runs.filter((h) => h.cardio).sort((a, b) => String(a.date).localeCompare(String(b.date))).slice(-8);
+  const list = runs.filter((h) => h.cardio).sort((a, b) => String(a.date).localeCompare(String(b.date)));
   if (!list.length) return '';
   const val = (h) => h.cardio.course ?? h.cardio.avg;
   const hi = Math.max(...list.map(val));
   const lo = Math.min(...list.map(val)) - 10;
   return `
     <h3>Cardio en course</h3>
-    <div class="hr-trend">${list.map((h) => `<div class="hr-col"><b>${val(h)}</b><i style="height:${Math.round(18 + ((val(h) - lo) / (hi - lo || 1)) * 52)}px"></i><span>${shortDate(h.date).replace(/\.$/, '')}</span><span class="muted">${runLevel(h) ? `P${runLevel(h)}` : ''}</span></div>`).join('')}</div>
+    <div class="hr-trend" data-scrollend>${list.map((h) => `<div class="hr-col"><b>${val(h)}</b><i style="height:${Math.round(18 + ((val(h) - lo) / (hi - lo || 1)) * 52)}px"></i><span>${shortDate(h.date).replace(/\.$/, '')}</span><span class="muted">${runLevel(h) ? `P${runLevel(h)}` : ''}</span></div>`).join('')}</div>
+    ${scrollHint(list.length, 'les courses d’avant')}
     <p class="muted small">Bpm moyens pendant les phases de course (moyenne de la séance si les phases manquent). À palier égal, un cardio qui baisse veut dire que tu progresses. Mesuré par ta montre, rien n'est estimé.</p>`;
 }
 
@@ -1169,7 +1170,7 @@ function indicators(history) {
 // Tests « 5 courses au max », du plus ancien au plus récent : plus longue course continue
 // (barre), et distance en courant. Hors programme : un repère, pas un palier.
 function testsChart(history) {
-  const tests = history.filter((h) => h.libre && libreResume(h)).sort((a, b) => String(a.date).localeCompare(String(b.date))).slice(-8);
+  const tests = history.filter((h) => h.libre && libreResume(h)).sort((a, b) => String(a.date).localeCompare(String(b.date)));
   if (!tests.length) return '';
   const vals = tests.map((h) => libreResume(h));
   const max = Math.max(...vals.map((r) => r.plusLongue)) || 1;
@@ -1181,25 +1182,36 @@ function testsChart(history) {
       <p class="eyebrow" style="margin:0">Plus longue course continue</p>
       <p class="hero-num">${mmss(last.plusLongue)}</p>
       ${diff === null ? '<p class="muted small" style="margin:0">Premier test : refais-le dans quelques semaines pour comparer.</p>' : `<p class="delta ${diff > 0 ? 'up' : diff < 0 ? 'down' : ''}">${diff > 0 ? '▲' : diff < 0 ? '▼' : '='} ${mmss(Math.abs(diff))} par rapport au test précédent</p>`}
-      <div class="tbars">${tests.map((h, k) => {
+      <div class="tbars" data-scrollend>${tests.map((h, k) => {
         const tot = h.segments?.length ? segmentTotals(h.segments).course : h.enCourse?.km;
         return `<div class="tbar"><span class="tbar-v">${mmss(vals[k].plusLongue)}</span><i style="height:${Math.max(6, Math.round((vals[k].plusLongue / max) * 100))}%"></i><span class="tbar-d">${shortDate(h.date)}</span>${tot ? `<span class="tbar-km">${fmtKm(tot)} km</span>` : ''}</div>`;
       }).join('')}</div>
+      ${scrollHint(tests.length, 'les tests d’avant')}
       <p class="muted small" style="margin:8px 0 0">Sous chaque barre : la distance en courant. Les tests comptent dans tes km de la semaine (cercle sur la courbe), jamais dans le calcul du palier.</p>
     </section>`;
 }
 
-// Courbe des 8 dernières semaines (km de course ou mètres nagés).
+// Courbes et barres de Progression : 8 colonnes tiennent à l'écran, le reste se fait glisser
+// (on arrive sur les plus récentes, on remonte vers les anciennes).
+const VISIBLE_COLS = 8;
+const scrollHint = (n, what) => (n > VISIBLE_COLS ? `<p class="scroll-hint">‹ Fais glisser vers la droite pour voir ${what}</p>` : '');
+
+// Courbe par semaine (km de course ou mètres nagés), de la semaine de la première séance du
+// sport jusqu'à celle-ci ; au moins 8 semaines.
 function weekCurve(history, kind, unitKey) {
   const monday = mondayOf(today());
-  const weeks = Array.from({ length: 8 }, (_, i) => addDays(monday, (i - 7) * 7));
+  const first = history.filter((h) => sportOf(h) === kind).map((h) => String(h.date).slice(0, 10)).sort()[0];
+  const span = first && first < monday ? Math.round((Date.parse(monday) - Date.parse(mondayOf(first))) / (7 * 864e5)) + 1 : 0;
+  const n = Math.max(VISIBLE_COLS, span);
+  const weeks = Array.from({ length: n }, (_, i) => addDays(monday, (i - n + 1) * 7));
   const unit = unitKey || { course: 'km', natation: 'm', muscu: 'kg' }[kind];
   const vals = weeks.map((w) => weekTotals(history, w)[unit]);
   const tests = weeks.map((w) => weekTotals(history, w).tests);
   const max = Math.max(...vals) || 1;
-  const W = 320;
+  const STEP = (320 - 24) / (VISIBLE_COLS - 1);
+  const W = 24 + STEP * (n - 1); // 320 pour 8 semaines : même échelle qu'avant, en plus large
   const H = 130;
-  const pts = vals.map((v, i) => [12 + (i * (W - 24)) / 7, 112 - (v / max) * 92]);
+  const pts = vals.map((v, i) => [12 + i * STEP, 112 - (v / max) * 92]);
   let d = `M${pts[0][0]},${pts[0][1]}`;
   for (let i = 1; i < pts.length; i++) {
     const [x0, y0] = pts[i - 1];
@@ -1219,10 +1231,12 @@ function weekCurve(history, kind, unitKey) {
     const y = Math.round((pts[i][1] / H) * 140); // .curve fait 140 px de haut
     const one = tip.seances.length === 1 ? tip.seances[0] : null;
     const rows = tip.seances.map((r) => `<button type="button" class="ct-row" data-openhist="${esc(r.id)}"><span>${esc(r.jour)}</span><span>${esc(r.detail)}</span><i aria-hidden="true">›</i></button>`).join('');
-    return `<span class="ct" style="--x:${x}%;--y:${y}px"><button type="button" class="ct-pt" data-curvetip="${i}" aria-label="${esc([tip.titre, ...tip.total].join(', '))}"></button><span class="curve-tip ${kind}${i < 2 ? ' edge-l' : i > 5 ? ' edge-r' : ''}"${one ? ` data-openhist="${esc(one.id)}"` : ''}><b>${esc(tip.titre)}</b>${tip.total.map((l) => `<span class="ct-tot">${esc(l)}</span>`).join('')}${rows}</span></span>`;
+    return `<span class="ct" style="--x:${x}%;--y:${y}px"><button type="button" class="ct-pt" data-curvetip="${i}" aria-label="${esc([tip.titre, ...tip.total].join(', '))}"></button><span class="curve-tip ${kind}"${one ? ` data-openhist="${esc(one.id)}"` : ''}><b>${esc(tip.titre)}</b>${tip.total.map((l) => `<span class="ct-tot">${esc(l)}</span>`).join('')}${rows}</span></span>`;
   }).join('');
   return `
-    <div class="curve-wrap">
+    <div class="curve-box">
+    <div class="curve-scroll" data-scrollend>
+    <div class="curve-wrap" style="width:${((W / 320) * 100).toFixed(3)}%">
     <div class="curve-hit">${hit}</div>
     <svg class="curve" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
       <defs><linearGradient id="area-${kind}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity="0.35"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
@@ -1233,7 +1247,11 @@ function weekCurve(history, kind, unitKey) {
       <circle cx="${lx}" cy="${ly}" r="9" fill="${color}" opacity="0.25"/>
     </svg>
     <div class="curve-x">${weeks.map((w, i) => `<span>${vals[i] ? `<b>${kind === 'course' ? fmtKm(vals[i]) : unit === 'kg' && vals[i] >= 1000 ? `${fmtKm(vals[i] / 1000)}t` : Math.round(vals[i])}</b>` : '<b>·</b>'}${Number(w.slice(8))}/${Number(w.slice(5, 7))}${kind === 'course' && tests[i] ? '<i class="test-tag">test</i>' : ''}</span>`).join('')}</div>
-    </div>`;
+    </div>
+    </div>
+    <div class="curve-float"></div>
+    </div>
+    ${scrollHint(n, 'les semaines d’avant')}`;
 }
 
 // Durée lisible : « 45 min », « 1 h 05 ».
@@ -3217,6 +3235,7 @@ function render() {
   mountPrepParcours();
   mountLiveParcours();
   placeWeek();
+  for (const el of document.querySelectorAll('[data-scrollend]')) el.scrollLeft = el.scrollWidth;
   if (current === 'live') requestAnimationFrame(tick);
   guidedLoop();
 }
@@ -3552,17 +3571,45 @@ function readBilan() {
 
 // Bulle de la courbe : un toucher l'ouvre, un deuxième (ou ailleurs) la ferme. Pas de nouveau rendu.
 // Toucher une séance de la bulle (ou la bulle quand la semaine n'en a qu'une) ouvre son détail.
+// La courbe défile : la bulle est recopiée dans .curve-float, hors de la zone qui défile
+// (sinon elle serait coupée en haut), et se ferme dès que la courbe glisse.
+function closeCurveTip() {
+  document.querySelectorAll('.ct.on').forEach((x) => x.classList.remove('on'));
+  document.querySelectorAll('.curve-float').forEach((x) => { x.innerHTML = ''; });
+}
+function openCurveTip(ct) {
+  const box = ct.closest('.curve-box');
+  const wrap = ct.closest('.curve-wrap');
+  const float = box?.querySelector('.curve-float');
+  const src = ct.querySelector('.curve-tip');
+  if (!float || !src) return;
+  ct.classList.add('on');
+  const b = box.getBoundingClientRect();
+  const w = wrap.getBoundingClientRect();
+  const x = w.left - b.left + (parseFloat(ct.style.getPropertyValue('--x')) / 100) * w.width;
+  const y = w.top - b.top + parseFloat(ct.style.getPropertyValue('--y'));
+  float.innerHTML = src.outerHTML;
+  const tip = float.firstElementChild;
+  tip.style.setProperty('--x', `${x}px`);
+  tip.style.setProperty('--y', `${y}px`);
+  const half = tip.offsetWidth / 2;
+  if (x - half < 0) tip.classList.add('edge-l');
+  else if (x + half > b.width) tip.classList.add('edge-r');
+}
 document.addEventListener('click', (e) => {
-  const open = e.target.closest('.ct.on [data-openhist]');
+  const open = e.target.closest('.curve-float [data-openhist]');
   if (open) {
     e.stopImmediatePropagation();
+    closeCurveTip();
     openHistory(open.dataset.openhist);
     return;
   }
   const b = e.target.closest('[data-curvetip]')?.parentElement;
-  document.querySelectorAll('.ct.on').forEach((x) => { if (x !== b) x.classList.remove('on'); });
-  if (b) b.classList.toggle('on');
+  const was = b?.classList.contains('on');
+  closeCurveTip();
+  if (b && !was) openCurveTip(b);
 });
+document.addEventListener('scroll', (e) => { if (e.target.classList?.contains('curve-scroll')) closeCurveTip(); }, { capture: true, passive: true });
 
 function openHistory(id) {
   keepOpen = id;

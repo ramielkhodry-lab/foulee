@@ -299,6 +299,10 @@ details.hist[open] .li { border-bottom: 0; }
 .curve-x span { flex: 1; text-align: center; }
 .curve-x b { display: block; font-size: 11px; color: var(--ink); }
 .curve-wrap { position: relative; }
+.curve-box { position: relative; }
+.curve-scroll { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; margin: 0 -4px; padding: 0 4px; }
+.curve-scroll::-webkit-scrollbar, .tbars::-webkit-scrollbar, .hr-trend::-webkit-scrollbar { display: none; }
+.scroll-hint { margin: 6px 0 0; font-size: 11px; color: var(--muted); text-align: center; }
 /* Une colonne touchable par semaine, sur la courbe et ses étiquettes (cible large au doigt). */
 .curve-hit { position: absolute; inset: 0; display: flex; z-index: 2; }
 .curve-hit > * { flex: 1; display: flex; } /* la bulle se place par rapport à toute la courbe */
@@ -320,7 +324,7 @@ details.hist[open] .li { border-bottom: 0; }
 .curve-tip.edge-r { transform: translate(calc(-100% + 22px), calc(-100% - 14px)); }
 .curve-tip.edge-l::after { left: 22px; }
 .curve-tip.edge-r::after { left: auto; right: 16px; transform: rotate(45deg); }
-.curve-hit .ct.on .curve-tip { display: flex; }
+.curve-float .curve-tip { display: flex; }
 .curve-hit .ct.on::before { content: ""; position: absolute; left: var(--x); top: var(--y); width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--ink); border: 3px solid var(--bg); pointer-events: none; }
 .records { display: grid; grid-template-columns: repeat(3, 1fr); }
 .records div { padding: 4px 10px; border-left: 1px solid var(--line); min-width: 0; }
@@ -530,8 +534,8 @@ details.hist[open] .li { border-bottom: 0; }
 .hr-dot { fill: #FF4D6D; }
 .hr-axis { fill: var(--muted); font-size: 10px; }
 .hr-wait { border: 1px dashed var(--line); border-radius: 14px; padding: 12px; margin: 12px 0; }
-.hr-trend { display: flex; gap: 6px; align-items: flex-end; overflow-x: auto; padding: 4px 0; }
-.hr-col { flex: 1 0 36px; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; }
+.hr-trend { display: flex; gap: 6px; align-items: flex-end; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; padding: 4px 0; }
+.hr-col { flex: 1 0 calc((100% - 7 * 6px) / 8); display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; }
 .hr-col b { font-size: 14px; }
 .hr-col i { display: block; width: 100%; max-width: 30px; background: #FF4D6D; border-radius: 6px 6px 2px 2px; opacity: .85; }
 .cardio-card input[readonly] { font-size: 13px; }
@@ -766,13 +770,13 @@ body.flash-muscu { animation: flash-muscu 1.5s ease-out; }
 .live-par summary span { flex: 1; font-weight: 400; }
 .curve-x .test-tag { display: block; font-style: normal; font-size: 9px; font-weight: 800; color: var(--run); text-transform: uppercase; }
 .tests-chart { background: var(--surface); border-radius: 22px; padding: 16px; }
-.tbars { display: flex; align-items: flex-end; gap: 8px; height: 160px; margin-top: 12px; }
-.tbar { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
+.tbars { display: flex; align-items: flex-end; gap: 8px; height: 170px; margin-top: 12px; padding: 0 4px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
+.tbar { flex: 1 0 calc((100% - 7 * 8px) / 8); display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
 .tbar i { width: 100%; max-width: 44px; background: var(--run); border-radius: 8px 8px 3px 3px; }
 .tbar:last-child i { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--run); }
 .tbar-v { font-size: 12px; font-weight: 800; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
-.tbar-d { font-size: 10px; color: var(--muted); margin-top: 4px; white-space: nowrap; }
-.tbar-km { font-size: 10px; color: var(--ink); font-weight: 700; }
+.tbar-d { font-size: 10px; color: var(--muted); margin-top: 6px; text-align: center; line-height: 1.2; min-height: 3.6em; }
+.tbar-km { font-size: 10px; color: var(--ink); font-weight: 700; white-space: nowrap; }
 .partage-carte { display: flex; align-items: center; gap: 10px; font-weight: 650; margin: 0 0 12px; padding: 12px 14px; border-radius: 14px; background: var(--surface-2); }
 .partage-carte input { width: 22px; height: 22px; margin: 0; }
 
