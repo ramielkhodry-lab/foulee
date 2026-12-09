@@ -295,3 +295,169 @@ export function canvasBlob(canvas) {
 }
 
 export const fileName = (h) => `foulee-${String(h.date || '').slice(0, 10) || 'seance'}.png`;
+
+// --- Affiche avec photo -------------------------------------------------------
+// La photo prise à la fin de la séance remplit l'affiche ; les chiffres mesurés sont posés
+// dessus, dans le même style. La photo ne quitte jamais le téléphone sauf par la feuille de
+// partage. On n'en garde qu'une miniature locale (jamais synchronisée).
+
+// Lit la photo choisie. Passer par <img> respecte l'orientation de l'appareil photo (EXIF)
+// sur iPhone comme sur Android ; iOS convertit déjà le HEIC en JPEG pour un <input file>.
+export function loadPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('photo illisible')); };
+    img.src = url;
+  });
+}
+
+// Recadrage « cover » : la photo remplit le cadre sans être déformée. Le point d'intérêt est
+// placé un peu au-dessus du centre (un visage dans un selfie).
+export function coverRect(iw, ih, w, h, focusY = 0.4) {
+  const k = Math.max(w / iw, h / ih);
+  const dw = iw * k;
+  const dh = ih * k;
+  return { x: (w - dw) / 2, y: Math.min(0, Math.max(h - dh, h * focusY - dh * focusY)), w: dw, h: dh };
+}
+
+function shade(ctx, y0, y1, a0, a1) {
+  const g = ctx.createLinearGradient(0, y0, 0, y1);
+  g.addColorStop(0, `rgba(0,0,0,${a0})`);
+  g.addColorStop(1, `rgba(0,0,0,${a1})`);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, Math.min(y0, y1), W, Math.abs(y1 - y0));
+}
+
+export async function drawPhotoCard(h, photo) {
+  await fonts();
+  const r = recap(h);
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d');
+  const P = 72;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+  const iw = photo.naturalWidth || photo.width;
+  const ih = photo.naturalHeight || photo.height;
+  const box = coverRect(iw, ih, W, H);
+  ctx.drawImage(photo, box.x, box.y, box.w, box.h);
+  // Voiles noirs en haut et en bas : les chiffres restent lisibles sur n'importe quelle photo.
+  shade(ctx, 0, 380, 0.78, 0);
+  shade(ctx, H - 640, H, 0, 0.92);
+  ctx.textBaseline = 'alphabetic';
+  ctx.shadowColor = 'rgba(0,0,0,0.55)';
+  ctx.shadowBlur = 18;
+
+  ctx.fillStyle = '#F5F5F7';
+  ctx.font = `600 34px ${FONT}`;
+  ctx.textAlign = 'left';
+  ctx.fillText('FOULÉE', P, P + 30);
+  ctx.textAlign = 'right';
+  ctx.fillText(r.date.toUpperCase(), W - P, P + 30);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = r.color;
+  ctx.font = `italic 800 64px ${FONT}`;
+  ctx.fillText(r.label.toUpperCase(), P, 200);
+  if (r.sub) {
+    ctx.fillStyle = '#F5F5F7';
+    fit(ctx, r.sub, '600', 40, W - 2 * P);
+    ctx.fillText(r.sub, P, 254);
+  }
+
+  const statsY = H - P - 10;
+  const hasStats = r.stats.length > 0;
+  const bigY = hasStats ? statsY - 170 : statsY;
+  if (r.big) {
+    const s = fit(ctx, r.big.value, 'italic 800', 250, W - 2 * P - 240);
+    ctx.fillStyle = r.color;
+    ctx.fillText(r.big.value, P - 6, bigY);
+    const vw = ctx.measureText(r.big.value).width;
+    ctx.fillStyle = '#F5F5F7';
+    ctx.font = `italic 700 ${Math.round(Math.min(64, s * 0.28))}px ${FONT}`;
+    ctx.fillText(r.big.unit.toUpperCase(), P + vw + 16, bigY);
+  }
+  if (hasStats) {
+    const colW = (W - 2 * P) / r.stats.length;
+    r.stats.forEach((st, i) => {
+      const x = P + i * colW;
+      ctx.fillStyle = '#C9C9CE';
+      ctx.font = `600 28px ${FONT}`;
+      ctx.fillText(st.label.toUpperCase(), x, statsY - 68);
+      ctx.fillStyle = '#F5F5F7';
+      const vs = fit(ctx, st.value, 'italic 700', 70, colW - 20);
+      ctx.fillText(st.value, x, statsY);
+      if (st.unit) {
+        const vw = ctx.measureText(st.value).width;
+        ctx.fillStyle = '#C9C9CE';
+        ctx.font = `600 ${Math.round(vs * 0.42)}px ${FONT}`;
+        if (x + vw + 8 + ctx.measureText(st.unit).width < x + colW) ctx.fillText(st.unit, x + vw + 8, statsY);
+      }
+    });
+  }
+  ctx.shadowBlur = 0;
+  ctx.shadowColor = 'transparent';
+  if (hasStats) {
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.fillRect(P, statsY - 126, W - 2 * P, 2);
+  }
+  return { canvas: c, recap: r, carteErr: null };
+}
+
+// Miniature gardée dans le téléphone (souvenir dans l'historique) : 4:5, ~15 Ko en JPEG.
+export function thumbDataUrl(photo, w = 240, h = 300) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  const b = coverRect(photo.naturalWidth || photo.width, photo.naturalHeight || photo.height, w, h);
+  ctx.drawImage(photo, b.x, b.y, b.w, b.h);
+  return c.toDataURL('image/jpeg', 0.72);
+}
+
+// Miniatures : base IndexedDB à part, hors de foulee.v1 : jamais envoyées au serveur par la
+// synchro, et elles ne prennent pas la place des séances dans le stockage local.
+export const THUMBS_MAX = 60;
+let dbp = null;
+function db() {
+  if (!globalThis.indexedDB) return Promise.reject(new Error('stockage indisponible'));
+  dbp ||= new Promise((resolve, reject) => {
+    const rq = indexedDB.open('foulee-photos', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('thumbs');
+    rq.onsuccess = () => resolve(rq.result);
+    rq.onerror = () => { dbp = null; reject(rq.error); };
+  });
+  return dbp;
+}
+const tx = (mode, fn) => db().then((d) => new Promise((resolve, reject) => {
+  const t = d.transaction('thumbs', mode);
+  const out = fn(t.objectStore('thumbs'));
+  t.oncomplete = () => resolve(out?.result);
+  t.onerror = () => reject(t.error);
+}));
+// { id: { url, at } } pour toutes les miniatures gardées.
+export async function thumbsAll() {
+  try {
+    const d = await db();
+    return await new Promise((resolve) => {
+      const out = {};
+      const rq = d.transaction('thumbs').objectStore('thumbs').openCursor();
+      rq.onsuccess = () => { const c = rq.result; if (c) { out[c.key] = c.value; c.continue(); } else resolve(out); };
+      rq.onerror = () => resolve(out);
+    });
+  } catch { return {}; }
+}
+// Garde les THUMBS_MAX plus récentes parmi celles dont la séance existe encore.
+export function thumbsPrune(all, keepIds, max = THUMBS_MAX) {
+  const alive = Object.entries(all).filter(([k]) => keepIds.has(k)).sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
+  return Object.keys(all).filter((k) => !alive.slice(0, max).some(([a]) => a === k));
+}
+export async function thumbSet(id, url) {
+  try { await tx('readwrite', (st) => (url ? st.put({ url, at: Date.now() }, id) : st.delete(id))); return true; } catch { return false; }
+}
+export async function thumbsDelete(ids) {
+  if (!ids.length) return;
+  try { await tx('readwrite', (st) => ids.forEach((k) => st.delete(k))); } catch { /* rien de grave */ }
+}
