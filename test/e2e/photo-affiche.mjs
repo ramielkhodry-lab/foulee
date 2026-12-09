@@ -21,6 +21,15 @@ const server = createServer(async (req, res) => {
 }).listen(0);
 const base = `http://localhost:${server.address().port}/`;
 
+// Boucle de ~5 km avec une coupure GPS, pour le tracé sur la photo.
+const { encodeTrace } = await import('../../public/js/gps.js');
+const t0 = new Date('2026-12-09T09:00:00').getTime();
+const pts = [];
+for (let i = 0; i <= 380; i++) {
+  if (i > 200 && i < 215) continue;
+  const a = (i / 380) * Math.PI * 2;
+  pts.push([48.897 + 0.006 * Math.sin(a) + 0.0015 * Math.sin(3 * a), 2.253 + 0.011 * (1 - Math.cos(a)), t0 + i * 5000]);
+}
 const data = {
   profile: { prenom: 'Rami', questionnaire: { v: 1, answeredAt: 1, sports: ['course', 'natation', 'muscu'], objectifCourse: '10km', joursCourse: [1, 5], joursNatation: [3], joursMuscu: [2, 6], bassin: 25, objectifNatation: 1000, lieu: 'corps', objectifMuscu: 'tonus', niveauMuscu: 'debutant' } },
   sessions: [],
@@ -30,7 +39,7 @@ const data = {
   settings: { son: 'musique', annonces: 'signaux' },
 };
 // Bilan laissé en attente (fin de course), comme après « Terminer ».
-const bilan = { id: 'b1', sport: 'course', source: 'guidee', completedSteps: 7, steps: [], skipped: [], date: '2026-12-09T09:00:00', level: 5, sessionName: 'Palier 5 · 3 × 8 min', elapsedSec: 1930, distanceKm: 5.21, distanceSource: 'gps', allureSecKm: 370, deniveleM: 38, cardio: { avg: 152, max: 171, n: 380 }, difficulte: null, fatigue: null, douleur: 'mollet droit', commentaire: 'SECRET-RESSENTI' };
+const bilan = { id: 'b1', sport: 'course', source: 'guidee', completedSteps: 7, steps: [], skipped: [], date: '2026-12-09T09:00:00', level: 5, sessionName: 'Palier 5 · 3 × 8 min', elapsedSec: 1930, distanceKm: 5.21, distanceSource: 'gps', allureSecKm: 370, deniveleM: 38, cardio: { avg: 152, max: 171, n: 380 }, trace: encodeTrace(pts), gpsIncomplet: true, difficulte: null, fatigue: null, douleur: 'mollet droit', commentaire: 'SECRET-RESSENTI' };
 
 const browser = await chromium.launch();
 const failures = [];
@@ -80,6 +89,39 @@ for (const [name, dev] of [['iphone', 'iPhone 13'], ['android', 'Pixel 7']]) {
   check(/jamais synchronisée/.test(sheet), 'note photo');
   if (name === 'iphone') check(/Enregistrer l’image/.test(sheet), 'astuce Photos iPhone');
   const uprightPx = await thumbPixels(page);
+
+  // Tracé sur la photo : affiché par défaut, déplacé au doigt, redimensionné au curseur.
+  check(await page.isChecked('[data-phototrace]'), 'tracé sur la photo pas coché par défaut');
+  await page.waitForSelector('.affiche-trace [data-tracehit]');
+  const hit = await page.locator('.affiche-trace [data-tracehit]').boundingBox();
+  const img = await page.locator('.affiche-edit img').boundingBox();
+  await page.screenshot({ path: `${out}/${name}-2b-trace-defaut.png` });
+  await page.mouse.move(hit.x + hit.width / 2, hit.y + hit.height / 2);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(hit.x + hit.width / 2 - (img.width * 0.42) * i / 8, hit.y + hit.height / 2 + (img.height * 0.12) * i / 8);
+  await page.mouse.up();
+  const hit2 = await page.locator('.affiche-trace [data-tracehit]').boundingBox();
+  check(hit2.x < hit.x - img.width * 0.3, `tracé pas déplacé (${hit.x} → ${hit2.x})`);
+  await page.locator('[data-tracesize]').fill('30');
+  await page.locator('[data-tracesize]').dispatchEvent('change');
+  const hit3 = await page.locator('.affiche-trace [data-tracehit]').boundingBox();
+  check(hit3.width < hit2.width * 0.85, `taille inchangée (${hit2.width} → ${hit3.width})`);
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: `${out}/${name}-2c-trace-deplace.png` });
+  // L'image envoyée contient le tracé à sa nouvelle place (pixel vert à gauche, rien à droite).
+  const px = await page.evaluate(async () => {
+    const [b] = await new Promise((res) => { const orig = navigator.share; navigator.share = async (x) => { navigator.share = orig; res(x.files); }; document.querySelector('[data-partageok]').click(); });
+    const bm = await createImageBitmap(b);
+    const c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height; const x = c.getContext('2d'); x.drawImage(bm, 0, 0);
+    const d = x.getImageData(0, 0, c.width, c.height).data;
+    let left = 0, right = 0;
+    for (let y = 300; y < 900; y += 2) for (let xx = 0; xx < c.width; xx += 2) { const i = (y * c.width + xx) * 4; if (d[i] > 170 && d[i + 1] > 220 && d[i + 2] < 120) { if (xx < 540) left++; else right++; } }
+    const buf = new Uint8Array(await b.arrayBuffer()); let str = ''; for (const v of buf) str += String.fromCharCode(v);
+    return { left, right, b64: btoa(str) };
+  });
+  if (name === 'iphone') await writeFile(`${out}/affiche-course-photo-trace.png`, Buffer.from(px.b64, 'base64'));
+  delete px.b64;
+  check(px.left > 200 && px.right < px.left / 5, `tracé pas à sa place dans l'image envoyée ${JSON.stringify(px)}`);
   await page.click('[data-partageok]');
   await page.waitForFunction(() => window.__shared.length > 0);
   const sh = await page.evaluate(() => window.__shared.pop());

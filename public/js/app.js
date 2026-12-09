@@ -13,7 +13,7 @@ import { GOALS_MUSCU, LIEUX, MATERIEL_PLUS, NIVEAUX_MUSCU, MUSCLES, ZONES, alter
 import { createGuided, currentExercise, suggestedReps, setDone, skipExercise, restLeft, adjustRest, endRest, quickRest, finish, elapsedSec as guidedElapsed, setsDone, setsTotal, restTrack, startCountdown, countLeft, endCountdown, swapExercise, startHold, cancelHold, stopHold, holdLead, holdElapsed, holdOver, holdTrack, pause as pauseGuided, resume as resumeGuided } from './muscu-live.js';
 import { replayRun, replayMuscu, canReplay } from './refaire.js';
 import { coachContext, coachMessages, applyActions, snapshot, restore, lastUndoable, coachFailure, coachOf, KEEP_MESSAGES, KEEP_ARCHIVES, conversationTitle, newConversation, snapBubble, bubbleTop } from './coach.js';
-import { drawCard, drawPhotoCard, loadPhoto, thumbDataUrl, thumbsAll, thumbSet, thumbsDelete, thumbsPrune, canvasBlob, fileName } from './share.js';
+import { drawCard, drawPhotoCard, photoTraceLines, withTrace, clampPlace, TRACE_DEFAUT, loadPhoto, thumbDataUrl, thumbsAll, thumbSet, thumbsDelete, thumbsPrune, canvasBlob, fileName } from './share.js';
 import { testSession, isTest } from './test-seance.js';
 import { courseLibreSession, courseLibreCfg, isCourseLibre, BORNES as CL_BORNES } from './course-libre.js';
 import { libreSession, isLibre, libreState, libreAction, libreRallonge, libreDone, libreBlocs, libreResume, enCourse, GPS_FLOU, libreSegments, courseSegments, segmentTotals, libreFinir, testCfg, blocLabel } from './libre.js';
@@ -1655,7 +1655,7 @@ async function buildPartage() {
   if (ph) ph.innerHTML = photo
     ? `<div class="row">${photoBtn(partageKey(h), sportOf(h), 'Changer de photo')}<button class="btn-ghost" data-photonone>Sans photo</button></div>`
     : photoBtn(partageKey(h), sportOf(h), thumbs[h.id] ? 'Reprendre une photo' : 'Ajouter ma photo');
-  const cl = document.querySelector('.partage-carte');
+  const cl = document.querySelector('[data-partagecarte]')?.closest('label');
   if (cl) cl.style.display = photo ? 'none' : '';
   const note = document.querySelector('.partage-note');
   if (note) note.textContent = partageNote(h);
@@ -1668,12 +1668,25 @@ async function buildPartage() {
   box.innerHTML = `<p class="muted small">${carte ? 'Chargement de la carte…' : 'Préparation de l\'image…'}</p>`;
   try {
     const { canvas, recap, carteErr } = photo ? await drawPhotoCard(h, photo) : await drawCard(h, traceOf(h), { carte });
-    const blob = await canvasBlob(canvas);
+    const tr = photo && traceOf(h).length ? traceState(h) : null;
+    const blob = await canvasBlob(tr?.on ? withTrace(canvas, traceOf(h), recap.color, tr.place) : canvas);
     if (gen !== partageGen || !document.querySelector('.partage-sheet')) return;
     const file = new File([blob], fileName(h), { type: 'image/png' });
     partage = { file, text: recap.text, url: URL.createObjectURL(blob) };
     const canFile = !!navigator.canShare?.({ files: [file] });
-    box.innerHTML = `<img src="${partage.url}" alt="Récap de la séance">`;
+    if (tr) {
+      // Aperçu = affiche sans tracé + tracé en SVG par-dessus, qu'on déplace au doigt ; l'image
+      // envoyée est refaite (affiche + tracé) à chaque fin de geste.
+      if (affBase?.url) URL.revokeObjectURL(affBase.url);
+      affBase = { canvas, color: recap.color, url: URL.createObjectURL(await canvasBlob(canvas)) };
+      if (gen !== partageGen) return;
+      box.innerHTML = `
+        <div class="affiche-edit${tr.on ? ' on' : ''}"><img src="${tr.on ? affBase.url : partage.url}" alt="Récap de la séance"><svg viewBox="0 0 1080 1350" preserveAspectRatio="none" class="affiche-trace"></svg></div>
+        <label class="partage-carte"><input type="checkbox" data-phototrace ${tr.on ? 'checked' : ''}> Tracé sur la photo</label>
+        <div class="trace-size"${tr.on ? '' : ' hidden'}><label for="tracesize">Taille du tracé</label><input id="tracesize" type="range" min="15" max="95" value="${Math.round(tr.place.s * 100)}" data-tracesize></div>
+        ${tr.on ? '<p class="muted small" style="margin:0 0 8px">Fais glisser le tracé où tu veux sur la photo. Pince avec deux doigts ou utilise le curseur pour sa taille.</p>' : ''}`;
+      drawTraceSvg();
+    } else box.innerHTML = `<img src="${partage.url}" alt="Récap de la séance">`;
     go.innerHTML = `
       ${carteErr ? `<p class="alert small">Carte non ajoutée (${esc(carteErr)}) : l'image montre le tracé seul.</p>` : ''}
       ${canFile || navigator.share ? '<button class="btn-primary" data-partageok>Envoyer…</button>' : ''}
@@ -1691,6 +1704,96 @@ document.addEventListener('change', (e) => {
   update((d) => { d.settings.partageCarte = on; });
   buildPartage();
 });
+// --- Tracé sur l'affiche photo : déplacer, redimensionner ---
+const photoTrace = new Map(); // id de séance → { on, place }
+let affBase = null; // { canvas, color, url } : affiche photo sans tracé
+const traceState = (h) => { if (!photoTrace.has(h.id)) photoTrace.set(h.id, { on: true, place: { ...TRACE_DEFAUT } }); return photoTrace.get(h.id); };
+function drawTraceSvg() {
+  const svg = document.querySelector('.affiche-trace');
+  const h = partageH;
+  if (!svg || !h || !affBase) return;
+  const tr = traceState(h);
+  if (!tr.on) { svg.innerHTML = ''; return; }
+  const { lines, box } = photoTraceLines(traceOf(h), tr.place);
+  const k = Math.max(0.5, tr.place.s / 0.42);
+  const d = lines.map((seg) => seg.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join('')).join('');
+  const gaps = lines.slice(1).map((seg, i) => `M${lines[i].at(-1).join(' ')}L${seg[0].join(' ')}`).join('');
+  const [sx, sy] = lines[0][0];
+  const [ex, ey] = lines.at(-1).at(-1);
+  svg.innerHTML = `
+    <rect data-tracehit x="${box.x - 30}" y="${box.y - 30}" width="${box.w + 60}" height="${box.h + 60}" rx="24" fill="rgba(255,255,255,0.001)" stroke="rgba(255,255,255,0.55)" stroke-width="3" stroke-dasharray="14 12"/>
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round" pointer-events="none">
+      <path d="${d}" stroke="${affBase.color}" stroke-opacity="0.22" stroke-width="${22 * k}"/>
+      <path d="${d}" stroke="${affBase.color}" stroke-width="${8 * k}"/>
+      <path d="${gaps}" stroke="#F5F5F7" stroke-width="${3.5 * k}" stroke-dasharray="${9 * k} ${12 * k}"/>
+      <circle cx="${sx}" cy="${sy}" r="${12 * k}" fill="#fff" stroke="#000" stroke-width="${5 * k}"/>
+      <circle cx="${ex}" cy="${ey}" r="${14 * k}" fill="${affBase.color}" stroke="#000" stroke-width="${5 * k}"/>
+    </g>`;
+}
+// Refait l'image envoyée (affiche + tracé à sa nouvelle place) après un geste.
+let traceGen = 0;
+async function refreshTraceFile() {
+  const h = partageH;
+  if (!h || !affBase || !partage) return;
+  const gen = ++traceGen;
+  const tr = traceState(h);
+  const blob = await canvasBlob(tr.on ? withTrace(affBase.canvas, traceOf(h), affBase.color, tr.place) : affBase.canvas);
+  if (gen !== traceGen || partageH !== h || !partage) return;
+  URL.revokeObjectURL(partage.url);
+  partage = { ...partage, file: new File([blob], fileName(h), { type: 'image/png' }), url: URL.createObjectURL(blob) };
+}
+const tracePtrs = new Map();
+let traceStart = null;
+document.addEventListener('pointerdown', (e) => {
+  if (!e.target.closest?.('[data-tracehit]') || !partageH) return;
+  e.preventDefault();
+  e.target.setPointerCapture?.(e.pointerId);
+  tracePtrs.set(e.pointerId, [e.clientX, e.clientY]);
+  traceStart = { ptrs: new Map(tracePtrs), place: { ...traceState(partageH).place } };
+});
+document.addEventListener('pointermove', (e) => {
+  if (!tracePtrs.has(e.pointerId) || !traceStart || !partageH) return;
+  e.preventDefault();
+  tracePtrs.set(e.pointerId, [e.clientX, e.clientY]);
+  const svg = document.querySelector('.affiche-trace');
+  if (!svg) return;
+  const r = svg.getBoundingClientRect();
+  const ids = [...traceStart.ptrs.keys()].filter((id) => tracePtrs.has(id));
+  const mid = (m) => { const v = ids.map((id) => m.get(id)); return [v.reduce((a, p) => a + p[0], 0) / v.length, v.reduce((a, p) => a + p[1], 0) / v.length]; };
+  const [x0, y0] = mid(traceStart.ptrs);
+  const [x1, y1] = mid(tracePtrs);
+  const p0 = traceStart.place;
+  let s = p0.s;
+  if (ids.length >= 2) {
+    const dist = (m) => Math.hypot(m.get(ids[0])[0] - m.get(ids[1])[0], m.get(ids[0])[1] - m.get(ids[1])[1]);
+    s = p0.s * (dist(tracePtrs) / Math.max(20, dist(traceStart.ptrs)));
+  }
+  traceState(partageH).place = clampPlace({ x: p0.x + (x1 - x0) / r.width, y: p0.y + (y1 - y0) / r.height, s });
+  const sl = document.querySelector('[data-tracesize]');
+  if (sl) sl.value = Math.round(traceState(partageH).place.s * 100);
+  drawTraceSvg();
+}, { passive: false });
+const traceEnd = (e) => {
+  if (!tracePtrs.has(e.pointerId)) return;
+  tracePtrs.delete(e.pointerId);
+  // Un doigt levé pendant un pincement : le geste repart des doigts restants.
+  traceStart = tracePtrs.size && partageH ? { ptrs: new Map(tracePtrs), place: { ...traceState(partageH).place } } : null;
+  if (!tracePtrs.size) refreshTraceFile();
+};
+document.addEventListener('pointerup', traceEnd);
+document.addEventListener('pointercancel', traceEnd);
+document.addEventListener('input', (e) => {
+  if (!('tracesize' in (e.target.dataset || {})) || !partageH) return;
+  const tr = traceState(partageH);
+  tr.place = clampPlace({ ...tr.place, s: Number(e.target.value) / 100 });
+  drawTraceSvg();
+});
+document.addEventListener('change', (e) => {
+  const ds = e.target.dataset || {};
+  if (!partageH) return;
+  if ('tracesize' in ds) refreshTraceFile();
+  else if ('phototrace' in ds) { traceState(partageH).on = e.target.checked; buildPartage(); }
+});
 // --- Photo de fin de séance (affiche) ---
 // La photo entière ne vit que dans la mémoire de l'app, le temps de faire l'affiche ; seule une
 // miniature est gardée (IndexedDB, hors synchro) pour l'historique.
@@ -1698,7 +1801,7 @@ const photos = new Map(); // id de séance → <img>
 let thumbs = {}; // id de séance → { url, at }
 const partageKey = (h) => (h === bilan ? 'bilan' : h.id);
 const partageNote = (h) => (photos.has(h.id)
-  ? 'Ta photo et seulement les chiffres mesurés. Ni douleur ni ressenti, pas de tracé. Aucun lien public : tu choisis à qui tu l’envoies. La photo reste dans ton téléphone : une miniature dans ton historique, jamais synchronisée.'
+  ? `Ta photo et seulement les chiffres mesurés${traceOf(h).length && traceState(h).on ? ', avec le tracé complet (départ et arrivée visibles)' : ''}. Ni douleur ni ressenti. Aucun lien public : tu choisis à qui tu l’envoies. La photo reste dans ton téléphone : une miniature dans ton historique, jamais synchronisée.`
   : `Seulement les chiffres mesurés${carteNote(h)}. Ni douleur ni ressenti. Aucun lien public : tu choisis à qui tu l'envoies.`);
 // Un <label> autour du champ fichier : le toucher ouvre directement le choix appareil photo /
 // photothèque (iPhone et Android), sans passer par un script.

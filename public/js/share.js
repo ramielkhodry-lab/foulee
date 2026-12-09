@@ -461,3 +461,73 @@ export async function thumbsDelete(ids) {
   if (!ids.length) return;
   try { await tx('readwrite', (st) => ids.forEach((k) => st.delete(k))); } catch { /* rien de grave */ }
 }
+
+// --- Tracé posé sur la photo ----------------------------------------------------
+// place = { x, y, s } : centre du tracé (fractions de l'affiche) et largeur (fraction de
+// l'affiche). La personne le déplace au doigt et le redimensionne.
+export const TRACE_DEFAUT = { x: 0.7, y: 0.42, s: 0.42 };
+export function clampPlace(p) {
+  const s = Math.min(0.95, Math.max(0.15, Number(p?.s) || TRACE_DEFAUT.s));
+  return { s, x: Math.min(1, Math.max(0, Number(p?.x ?? TRACE_DEFAUT.x))), y: Math.min(1, Math.max(0, Number(p?.y ?? TRACE_DEFAUT.y))) };
+}
+// Tracé → coordonnées de l'affiche (1080 × 1350) dans un cadre de largeur s, proportions du
+// tracé gardées (hauteur plafonnée pour un tracé tout en longueur).
+export function photoTraceLines(segments, place, w = W, h = H) {
+  const p = clampPlace(place);
+  const unit = project(segments || [], { x: 0, y: 0, w: 1000, h: 1000 });
+  if (!unit.length) return { lines: [], box: null };
+  const pts = unit.flat();
+  const bw = Math.max(...pts.map((q) => q[0])) - Math.min(...pts.map((q) => q[0])) || 1;
+  const bh = Math.max(...pts.map((q) => q[1])) - Math.min(...pts.map((q) => q[1])) || 1;
+  let bxW = p.s * w;
+  let bxH = bxW * (bh / bw);
+  if (bxH > p.s * h * 1.2) { bxH = p.s * h * 1.2; bxW = bxH * (bw / bh); }
+  const box = { x: p.x * w - bxW / 2, y: p.y * h - bxH / 2, w: bxW, h: bxH };
+  return { lines: project(segments, box), box };
+}
+export function drawTraceOn(ctx, lines, color, place) {
+  if (!lines.length) return;
+  const k = Math.max(0.5, clampPlace(place).s / 0.42);
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.shadowColor = 'rgba(0,0,0,0.6)';
+  ctx.shadowBlur = 14;
+  ctx.strokeStyle = color;
+  for (const [width, alpha] of [[22 * k, 0.22], [8 * k, 1]]) {
+    ctx.globalAlpha = alpha;
+    ctx.lineWidth = width;
+    for (const seg of lines) {
+      if (seg.length < 2) continue;
+      ctx.beginPath();
+      seg.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
+  ctx.shadowBlur = 0;
+  ctx.setLineDash([9 * k, 12 * k]);
+  ctx.strokeStyle = '#F5F5F7';
+  ctx.lineWidth = 3.5 * k;
+  for (let i = 1; i < lines.length; i++) {
+    ctx.beginPath();
+    ctx.moveTo(...lines[i - 1].at(-1));
+    ctx.lineTo(...lines[i][0]);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  const dot = ([x, y], fill, rad) => { ctx.beginPath(); ctx.arc(x, y, rad * k, 0, Math.PI * 2); ctx.fillStyle = fill; ctx.fill(); ctx.lineWidth = 5 * k; ctx.strokeStyle = '#000'; ctx.stroke(); };
+  dot(lines[0][0], '#FFFFFF', 12);
+  dot(lines.at(-1).at(-1), color, 14);
+  ctx.restore();
+}
+// Affiche finale = affiche photo (sans tracé) + tracé à sa place.
+export function withTrace(base, segments, color, place) {
+  const c = document.createElement('canvas');
+  c.width = base.width;
+  c.height = base.height;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(base, 0, 0);
+  drawTraceOn(ctx, photoTraceLines(segments, place, c.width, c.height).lines, color, place);
+  return c;
+}

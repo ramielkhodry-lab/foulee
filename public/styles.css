@@ -909,3 +909,12 @@ body.cal-dragging, body.cal-dragging * { -webkit-user-select: none; user-select:
 .partage-photo .row > * { display: flex; align-items: center; justify-content: center; min-height: 52px; padding: 10px 8px; white-space: nowrap; }
 .hist-photo { display: block; width: 120px; height: 150px; object-fit: cover; border-radius: 12px; border: 1px solid var(--line); margin: 4px 0 10px; }
 .partage-photo .row { align-items: stretch; }
+/* Tracé sur l'affiche photo */
+.affiche-edit { position: relative; width: fit-content; max-width: 100%; margin: 0 auto 12px; }
+.affiche-edit img { margin: 0; }
+.affiche-trace { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.affiche-edit.on { touch-action: none; -webkit-user-select: none; user-select: none; }
+.affiche-trace [data-tracehit] { pointer-events: all; cursor: grab; touch-action: none; }
+.trace-size { margin: 0 0 8px; text-align: left; }
+.trace-size label { display: block; font-weight: 650; margin: 0 0 4px; }
+.trace-size input { width: 100%; accent-color: var(--run); }
